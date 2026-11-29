@@ -116,6 +116,7 @@ test("a brief is written once per state, shared by concurrent readers, and a fai
   delete globalThis.__thunkBriefs; delete globalThis.__thunkBriefRuns;
   const { briefFor } = load("lib/notifications/brief.ts", {
     "server-only": {}, "@/lib/agent/types": { providerOf: () => "claude" }, "@/lib/env": { env: { DEFAULT_MODEL: "claude-opus-5-5" } },
+    "@/lib/agent/claude-usage": {},
     "./brief-prompt": { BRIEF_SYSTEM: "", briefPrompt: (n, ctx) => `${n.title}|${ctx.need}`, cleanBrief: (s) => s.trim() || null },
   });
   const n = { id: "n", title: "Allow Bash?" };

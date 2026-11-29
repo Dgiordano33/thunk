@@ -2,11 +2,14 @@ import "server-only";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { emit, setState, type LiveSession, type TurnState } from "./session-registry";
 import { recordToolUse } from "@/lib/context/record";
+import { claudeUsageError } from "./claude-usage";
 
 const MAX_TOOL_RESULT_CHARS = 20_000;
 
 /** Translate one Claude Agent SDK message into harness events. */
 export function handleMessage(live: LiveSession, msg: SDKMessage) {
+  const usageError = claudeUsageError(msg);
+  if (usageError) emit(live, { type: "error", message: usageError });
   switch (msg.type) {
     case "system": {
       if (msg.subtype !== "init") return;

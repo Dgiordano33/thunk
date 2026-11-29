@@ -1,5 +1,6 @@
 import "server-only";
 import { providerOf } from "@/lib/agent/types";
+import { claudeUsageError } from "@/lib/agent/claude-usage";
 import { env } from "@/lib/env";
 import { BRIEF_SYSTEM, briefPrompt, cleanBrief } from "./brief-prompt";
 import type { NotificationContext } from "./context";
@@ -38,10 +39,17 @@ export const runWithClaude = async (prompt: string, signal: AbortSignal, systemP
     },
   });
   let out: string | undefined;
-  for await (const msg of q) {
-    if (msg.type !== "result") continue;
-    if (msg.subtype !== "success") throw new Error(`Brief failed (${msg.subtype}).`);
-    out = msg.result;
+  try {
+    for await (const msg of q) {
+      const usageError = claudeUsageError(msg);
+      if (usageError) throw new Error(usageError);
+      if (msg.type !== "result") continue;
+      if (msg.subtype !== "success") throw new Error(`Brief failed (${msg.subtype}).`);
+      if (msg.is_error) throw new Error(msg.result);
+      out = msg.result;
+    }
+  } finally {
+    q.close();
   }
   if (out === undefined) throw new Error("Claude returned no result.");
   return out;
