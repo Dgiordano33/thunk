@@ -1,5 +1,6 @@
 import { captureTask, listCaptures } from '@/lib/db/repo/captures';
 import "server-only";
+import { RELAY_FALLBACK_MODEL } from "@/lib/capture/codex";
 import { linearBranch } from "@/lib/integrations/linear/sync";
 import { closeSession, getSession, listSessions, listLiveSessions, onSessionCreated, resumeSession, pushUserMessage, subscribe, sweepIdleSessions, type LiveSession } from "@/lib/agent";
 import { createWorkspace, getWorkspaceContext } from "@/lib/projects";
@@ -34,12 +35,12 @@ import { stampLabel } from "@/lib/sources/types";
 const g = globalThis as typeof globalThis & { __thunkWorkerWatchers?: WeakSet<LiveSession>; __thunkWorkerHousekeeping?: { unsubscribe: () => void; timer: ReturnType<typeof setInterval> } };
 const watched = g.__thunkWorkerWatchers ??= new WeakSet();
 
-export async function openChief(projectId: string, fresh = false) {
+export async function openChief(projectId: string, fresh = false, model?: string) {
   return withFileLock(`chief:${projectId}`, async () => {
     const project = await getProject(projectId);
     if (!project) throw new Error("Project not found");
     const current = (await listSessions({ projectId, limit: 10_000 })).find((s) => s.origin?.kind === "chief");
-    if (current && !fresh) {
+    if (current && !fresh && (!model || current.model === model)) {
       const live = await resumeSession(current.id);
       if (live) return live;
     }
@@ -52,13 +53,13 @@ export async function openChief(projectId: string, fresh = false) {
       await carryChiefPlan(project, previous.slug, workspace.slug);
       workspaceId = workspace.id;
     }
-    return startWorkerSession({ ...(workspaceId ? { workspaceId } : { projectId }), title: "Chief", permissionMode: "default", origin: { kind: "chief" } });
+    return startWorkerSession({ ...(workspaceId ? { workspaceId } : { projectId }), model, title: "Chief", permissionMode: "default", origin: { kind: "chief" } });
   });
 }
 
 /** Send a message to the project's chief, resuming or starting it. Returns where it lives. */
-export async function messageChief(projectId: string, content: string, messageId?: string, prepare?: (target: { sessionId: string; workspaceId: string }) => Promise<void>) {
-  const chief = await openChief(projectId);
+export async function messageChief(projectId: string, content: string, messageId?: string, prepare?: (target: { sessionId: string; workspaceId: string }) => Promise<void>, model?: string) {
+  const chief = await openChief(projectId, false, model);
   // Persist the destination before dispatch so recovery can find the receipt even if the server stops immediately after send.
   await prepare?.({ sessionId: chief.id, workspaceId: chief.meta.workspaceId });
   const receipt = pushUserMessage(chief, content, { messageId });
@@ -94,6 +95,8 @@ export async function delegate(projectId: string, chiefSessionId: string | null,
     if (chiefSessionId) {
       const chief = getSession(chiefSessionId);
       if (chief?.meta.projectId !== projectId || chief.meta.origin?.kind !== "chief") throw new Error("Only this project's chief can delegate");
+      if (args.relayId && !args.model && !args.race && chief.meta.model === RELAY_FALLBACK_MODEL)
+        args.model = RELAY_FALLBACK_MODEL;
     }
     if (args.repoIds?.some((id) => !project.repos.some((r) => r.id === id))) throw new Error("Repository does not belong to project");
     if (args.relayId) {

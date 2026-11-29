@@ -1,5 +1,9 @@
 # Remote access and cloud host plan
 
+**Status: shipped.** Thunk is reachable from a phone or another computer over Tailscale. It can run on an always-on Linux server, and the Mac app can connect to that server. See [Use Thunk from your phone](remote.md) and [Run Thunk on a server](server.md) for current setup and operations.
+
+The original plan is preserved below. Remote Run previews, automated off-host backup copies, and terminals that survive a server restart are follow-ups. The [server guide](server.md#keep-your-data) covers the current Postgres storage and backup workflow.
+
 Goal: use Thunk from a phone over Tailscale, then move the whole instance to an always-on VM that signs in with the existing Claude and Codex subscriptions. Apple Notes is out of scope.
 
 Thunk stays a single-user, single-host app. No multi-tenant auth, no distributed workers.
@@ -35,7 +39,7 @@ Read `node_modules/next/dist/docs/` on `proxy` before editing (per `AGENTS.md`).
 
 ## Phase 2: mobile surface
 
-See [Mobile-friendly Thunk](mobile-plan.md) for the mobile layout and verification plan. It can be developed with emulated viewports before Phase 1 enables remote access.
+The mobile layout shipped separately. See [Mobile-friendly Thunk](mobile-plan.md) for its original plan and current verification coverage.
 
 ## Phase 3: run on a DigitalOcean Droplet
 
@@ -60,7 +64,7 @@ Phases 1 and 2 are done. Thunk moves to an always-on Droplet that is reachable o
 - `tildify`: use the server's home dir instead of `/Users/<name>`.
 - Preview: add `THUNK_PREVIEW_BASE`; when set, return `https://<host>:<port>` and run `tailscale serve --https=<port> localhost:<port>` on Run, removing it on stop.
 
-### Step 2: deployment (done: [docs/server.md](../docs/server.md))
+### Step 2: deployment (done: [server guide](server.md))
 
 - `scripts/server/setup.sh`: idempotent; writes `/etc/thunk.env` defaults, the systemd unit, sudoers for the service, and the `thunk` command.
 - systemd unit: `next start`, user `danielgiordano`, `Restart=always`, `HOSTNAME=127.0.0.1`, `PORT=4600`, `EnvironmentFile=/etc/thunk.env`.

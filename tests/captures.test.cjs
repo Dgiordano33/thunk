@@ -17,7 +17,7 @@ const workers={
  delegate:async(projectId,chief,input)=>{calls.push(['delegate',projectId,input]);if(delegateResult instanceof Error)throw delegateResult;return delegateResult;},
  messageWorker:async(...a)=>{calls.push(['message',...a]);},
  stopWorker:async(...a)=>{calls.push(['stop',...a]);},
- messageChief:async(projectId,content,messageId,prepare)=>{calls.push(['chief',projectId,content,messageId]);await prepare?.({sessionId:'chief-'+projectId,workspaceId:'main-'+projectId});if(chiefError)throw chiefError;return {sessionId:'chief-'+projectId,workspaceId:'main-'+projectId,messageId,queued:chiefQueued};},
+ messageChief:async(projectId,content,messageId,prepare,model)=>{const sessionId=(model?'codex-':'chief-')+projectId;calls.push(['chief',projectId,content,messageId,model]);await prepare?.({sessionId,workspaceId:'main-'+projectId});if(chiefError)throw chiefError;return {sessionId,workspaceId:'main-'+projectId,messageId,queued:chiefQueued};},
 };
 const load=Module._load;
 Module._load=function(r,p,m){
@@ -61,6 +61,14 @@ beforeEach(()=>{reset();process.env.NEXT_PUBLIC_THUNK_E2E='1';});
 test('unmatched routing uses a Home scout',async()=>{delete process.env.NEXT_PUBLIC_THUNK_E2E;const r=await routeCapture('look into this',undefined,async()=>result());assert.equal(r.projectId,'home');assert.equal(r.mode,'scout');});
 test('project tags override model choice',async()=>{delete process.env.NEXT_PUBLIC_THUNK_E2E;const r=await routeCapture('fix #project',undefined,async()=>result());assert.equal(r.projectId,'p');});
 test('invalid model output retries once',async()=>{delete process.env.NEXT_PUBLIC_THUNK_E2E;let calls=0;await assert.rejects(routeCapture('test',undefined,async()=>{calls++;return '{}';}));assert.equal(calls,2);});
+test('routing uses Sol once after Anthropic usage runs out and preserves the project pin', async () => {
+ delete process.env.NEXT_PUBLIC_THUNK_E2E;
+ let claude=0,codex=0;
+ const route=await routeCapture('Fix #project',undefined,async()=>{claude++;throw new Error("You've hit your 5-hour limit · resets 6pm (UTC)");},async()=>{codex++;return result('q');});
+ assert.equal(route.projectId,'p');
+ assert.equal(route.model,'gpt-6.2-sol');
+ assert.deepEqual([claude,codex],[1,1]);
+});
 
 test('worker lifecycle updates linked captures and excludes closed records',async()=>{await repo.saveCapture(row({task_id:'task',status:'queued'}),true);await repo.captureTask('task',{status:'working',session_id:'s'});assert.equal((await repo.listCaptures())[0].status,'working');await repo.captureTask('task',{status:'ready',summary:'Done'});assert.equal((await repo.listCaptures())[0].summary,'Done');await repo.captureTask('task',{status:'kept'});assert.equal((await repo.listCaptures()).length,0);assert.equal((await repo.listCaptures(true)).length,1);});
 test('reaching ready raises one capture_ready notification',async()=>{await repo.saveCapture(row({task_id:'task',status:'working',project_id:'p'}),true);await repo.captureTask('task',{status:'ready',summary:'Done'});await repo.captureTask('task',{status:'ready',summary:'Done again'});assert.equal(notified.length,1);assert.equal(notified[0].kind,'capture_ready');assert.equal(notified[0].subjectKey,'capture:c');});
@@ -187,6 +195,43 @@ test('a stopped chief exposes its actual error immediately and keeps the convers
  assert.equal(await service.sweepRelays(),1);
  assert.match((await get()).error,/Provider authentication expired/);
  assert.equal((await get()).summary,'Existing answer');
+});
+
+test('a chief usage failure retries the same Relay in Sol with its saved conversation and tasks', async () => {
+ const original=row({status:'working',project_id:'p',session_id:'chief-p',message_id:'m',summary:'Earlier answer'});
+ await repo.saveCapture(original,true);
+ relayTasks={c:{work:'t9'}};
+ tasks.set('t9',{id:'t9',title:'Keep existing work',status:'done'});
+ live=[{id:'chief-p',meta:{status:'idle',model:'claude-opus-5-5'},events:[
+  {type:'user_message',messageId:'m',content:'<relay_decision id="c" action="go_ahead">',seq:1},
+  {type:'error',message:'Anthropic usage limit reached.',seq:2},
+  {type:'result',isError:true,seq:3},
+ ]}];
+ await service.sweepRelays();
+ const saved=await get();
+ assert.equal(saved.session_id,'codex-p');
+ assert.equal(saved.text,original.text);
+ assert.equal(saved.summary,original.summary);
+ assert.notEqual(saved.message_id,'m');
+ assert.equal(calls[0][4],'gpt-6.2-sol');
+ assert.match(calls[0][2],/Earlier answer/);
+ assert.match(calls[0][2],/Keep existing work — done/);
+ assert.doesNotMatch(calls[0][2],/action="go_ahead"/);
+ await service.sweepRelays();
+ assert.equal(calls.length,1);
+});
+
+test('a later turn quota error cannot trigger fallback for an earlier Relay',async()=>{
+ await repo.saveCapture(row({status:'working',project_id:'p',session_id:'chief-p',message_id:'m'}),true);
+ live=[{id:'chief-p',meta:{status:'idle',model:'claude-opus-5-5'},events:[
+  {type:'user_message',messageId:'m',content:'<relay id="c">',seq:1},
+  {type:'result',isError:false,seq:2},
+  {type:'user_message',messageId:'other',seq:3},
+  {type:'error',message:'Anthropic usage limit reached.',seq:4},
+  {type:'result',isError:true,seq:5},
+ ]}];
+ await service.sweepRelays();
+ assert.equal(calls.length,0);
 });
 
 test('restart reconciles persisted queued receipts without dispatching the original request again', async () => {
