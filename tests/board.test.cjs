@@ -191,10 +191,45 @@ test('positioned create skips placement, with fitted text by default',async t=>{
   const b=await store.addCard(d,{markdown:'b',x:a.x,y:a.y});assert.deepEqual([b.x,b.y],[a.x,a.y]);
   const img=await store.addCard(d,{kind:'image'});assert.equal(img.width,420);
 });
+function boardRoutes(dir) {
+  const load = Module._load;
+  const filename = require.resolve('../lib/board/routes.ts');
+  delete require.cache[filename];
+  Module._load = function(request, parent, ...rest) {
+    if (request === '@/lib/agent') return { getSession: () => null };
+    if (parent?.filename === filename) {
+      if (request === './service') return { boardFor: async () => ({ project: { id: 'p' }, dir }) };
+      if (request === './session' || request === './refresh') return {};
+    }
+    return load.call(this, request, parent, ...rest);
+  };
+  try { return require(filename); }
+  finally { Module._load = load; delete require.cache[filename]; }
+}
+
+test('history preserves refresh approval only for the stored card and command', async t => {
+  const d = await dir(t), { history } = boardRoutes(d);
+  const approved = { command: 'read-metrics', approved: true, refreshedAt: 'earlier' };
+  const original = await store.addCard(d, { kind: 'chart', chartSource: approved });
+  async function apply(before, after) {
+    const res = await history.POST(new Request('http://x', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cards: [{ id: original.id, before, after }], edges: [] }),
+    }), { params: Promise.resolve({ id: 'p' }) });
+    assert.equal(res.status, 200);
+    return (await res.json()).cards[0];
+  }
+  const moved = await apply(original, { ...original, x: 200, chartSource: { command: approved.command } });
+  assert.deepEqual(moved.chartSource, approved);
+  const changed = await apply(moved, { ...moved, chartSource: { ...approved, command: 'read-other-metrics' } });
+  assert.deepEqual(changed.chartSource, { command: 'read-other-metrics' });
+  await apply(changed, null);
+  const restored = await apply(null, original);
+  assert.deepEqual(restored.chartSource, { command: approved.command });
+});
+
 test('deleting a never-sent card leaves no tombstone; deleting a sent card does',async t=>{
-  const d=await dir(t);const load=Module._load;
-  Module._load=function(request,...rest){if(request==='@/lib/agent')return{getSession:()=>null};if(request==='./service'&&rest[0]?.filename.endsWith('/board/routes.ts'))return{boardFor:async()=>({project:{id:'p'},dir:d}),addImageCard:async()=>{}};if(request==='./session'&&rest[0]?.filename.endsWith('/board/routes.ts'))return{sendBoard:async()=>({})};if(request==='./refresh'&&rest[0]?.filename.endsWith('/board/routes.ts'))return{refreshChart:async()=>({})};return load.call(this,request,...rest);};t.after(()=>{Module._load=load;});
-  const {item}=require('../lib/board/routes.ts');
+  const d=await dir(t), {item}=boardRoutes(d);
   const del=c=>item.DELETE(new Request('http://x',{method:'DELETE',body:JSON.stringify({baseRev:c.rev}),headers:{'content-type':'application/json'}}),{params:Promise.resolve({id:'p',cardId:c.id})});
   const fresh=await store.addCard(d,{});assert.equal((await del(fresh)).status,200);assert.deepEqual((await store.readBoard(d)).tombstones,[]);
   const sent=await store.addCard(d,{markdown:'x',baselineMarkdown:'x',sentAt:'now'});await del(sent);assert.deepEqual((await store.readBoard(d)).tombstones,[sent.id]);
