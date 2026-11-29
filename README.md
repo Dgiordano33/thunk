@@ -97,6 +97,8 @@ Pages: `/` projects · `/p/[id]` project (workspaces, notes in the Library build
 
 Vault API: `GET/POST /api/projects/[id]/vault` (multipart `file` and/or `text`), `GET/PATCH/DELETE …/vault/[itemId]` (`{title}` or `{reextract: true}`), `GET …/[itemId]/file` (`?download`), `POST …/[itemId]/promote` (`{ideaId, to: "note"|"task"}`), `GET /api/vault` (all projects).
 
+When **Routines** is empty, use **New routine** to open the setup form in a project. If you have no projects yet, use **Add a project** to get started.
+
 Routines API: `GET/POST /api/routines` (`?projectId=`), `GET/PATCH/DELETE /api/routines/[id]`, `POST …/run`, `GET …/runs`, `DELETE …/runs/[runId]` (cancel), `POST …/webhook`.
 
 Notes API: `GET/POST /api/{projects|workspaces|repos}/[id]/notes`, `GET/PATCH/DELETE …/notes/[noteId]` (`memory` is the MEMORY.md note: markdown edits only, not deletable), `GET /api/notes` (all notebooks), `GET /api/notes/events` (SSE).

@@ -59,7 +59,7 @@ export function ShellPanels({ sidebar, topBar, children }: { sidebar: React.Reac
         <ResizablePanel
           id="sidebar"
           panelRef={panelRef}
-          defaultSize="17"
+          defaultSize="17%"
           minSize="12"
           maxSize="30"
           collapsible
@@ -73,7 +73,7 @@ export function ShellPanels({ sidebar, topBar, children }: { sidebar: React.Reac
           {sidebar}
         </ResizablePanel>
         <ResizableHandle />
-        <ResizablePanel id="content" defaultSize="83" minSize="50">
+        <ResizablePanel id="content" defaultSize="83%" minSize="50">
           <div className="h-full overflow-y-auto">{children}</div>
         </ResizablePanel>
       </ResizablePanelGroup>
