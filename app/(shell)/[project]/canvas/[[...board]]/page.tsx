@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getProjectBySlug } from '@/lib/db/repo/projects';
 import { boardFor, listCanvases } from '@/lib/board/service';
 import { boardModel } from '@/lib/board/model';
-import { lock, snapshot } from '@/lib/board/store';
+import { boardSnapshot, lock, snapshot } from '@/lib/board/store';
 import { BoardView } from '@/components/board/board-view';
 import { resolveCanvasUrl } from '@/lib/routes';
 import { getWorkspace } from '@/lib/db/repo/workspaces';
@@ -28,7 +28,7 @@ export default async function CanvasPage({ params, searchParams }: PageProps<'/[
     const sessions = await listCanvases(project.dataKey);
     if (!sessions.some(s => s.id === boardId)) notFound();
     const { dir } = await boardFor(project.id, boardId);
-    const initial = await lock(dir, () => snapshot(dir));
+    const initial = boardSnapshot(await lock(dir, () => snapshot(dir)));
     // Chats started from a card share the canvas workspace once it exists; until then they start a project chat.
     const canvasWorkspace = initial.board.workspaceId ? await getWorkspace(initial.board.workspaceId) : null;
     // The board owns its scroll and gestures, so it fills the pane instead of scrolling inside it.

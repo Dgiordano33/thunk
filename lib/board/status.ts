@@ -1,10 +1,8 @@
-import type { CanvasStatus } from './types';
+import type { CanvasStatus, Presence } from './types';
 
-/** A canvas agent's status from its live session: `pending` counts requests waiting on the person. Shared by server and client. */
-export function canvasStatus(meta: { status: string; waitingOn?: string | null } | null | undefined, pending = 0): CanvasStatus {
-    if (!meta) return 'idle';
-    if (pending > 0 || (meta.status === 'awaiting' && meta.waitingOn !== 'chief')) return 'waiting';
-    return meta.status === 'running' || meta.status === 'starting' ? 'running' : 'idle';
+/** A canvas with several sessions needs attention as soon as any one of them does. */
+export function canvasStatus(states: Presence['state'][]): CanvasStatus {
+    return states.includes('waiting') ? 'waiting' : states.includes('working') ? 'running' : 'idle';
 }
 
-export const CANVAS_STATUS_LABEL: Record<CanvasStatus, string> = { idle: 'Idle', running: 'Agent working', waiting: 'Waiting on you' };
+export const CANVAS_STATUS_LABEL: Record<CanvasStatus, string> = { idle: 'Idle', running: 'Agents working', waiting: 'Waiting on you' };

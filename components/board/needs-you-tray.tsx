@@ -1,8 +1,26 @@
 'use client';
-import { useSession } from '@/lib/store/session-store';
-import { AskQuestionForm } from '@/components/approvals/ask-question-form';
-import { PermissionCard } from '@/components/approvals/permission-card';
-export function NeedsYouTray() {
-    const requests = useSession(s => s.requests);
-    return <aside className="absolute right-4 bottom-20 z-30 max-h-[60vh] w-96 overflow-auto bg-background" aria-label="Needs you">{Object.values(requests).filter(r => r.status === 'pending').map(r => r.kind === 'question' ? <AskQuestionForm key={r.id} requestId={r.id}/> : r.kind === 'permission' ? <PermissionCard key={r.id} requestId={r.id}/> : null)}</aside>;
+import Link from 'next/link';
+import { MessageCircleQuestionIcon, ShieldAlertIcon } from 'lucide-react';
+import { QuestionRequest } from '@/components/approvals/ask-question-form';
+import { PermissionRequest } from '@/components/approvals/permission-card';
+import type { Presence } from '@/lib/board/types';
+import type { PendingRequest } from '@/lib/store/session-store';
+import { BoardButton, BoardPopover } from './board-ui';
+
+export const needsYou = (member: Presence) => member.requests.filter(r => r.kind !== 'question' || !r.routedTo);
+
+const heading = (request: PendingRequest) => request.kind === 'question' ? request.questions[0]?.question ?? 'Question'
+    : request.kind === 'permission' ? request.title ?? `Permission to use ${request.toolName}` : 'Plan ready for review';
+
+export function NeedsYouTray({ member, compact = false }: { member: Presence; compact?: boolean }) {
+    return needsYou(member).map(request => <div key={request.id} className={compact ? 'board-request' : 'mt-2 flex items-center justify-between gap-2'}>
+        <span className="line-clamp-2 text-xs">{heading(request)}</span>
+        {request.kind === 'plan' ? <BoardButton size="xs" variant="outline" render={<Link href="/inbox"/>}>Open Inbox</BoardButton>
+            : <BoardPopover title={heading(request)} side="bottom" align="start" className="w-[min(26rem,90vw)]"
+                trigger={<BoardButton size="xs" variant="outline">{request.kind === 'question' ? <MessageCircleQuestionIcon/> : <ShieldAlertIcon/>}
+                    {request.kind === 'question' ? 'Answer' : 'Review'}</BoardButton>}>
+                {request.kind === 'question' ? <QuestionRequest req={request} sessionId={member.actor.sessionId}/>
+                    : <PermissionRequest req={request} sessionId={member.actor.sessionId} model={member.model}/>}
+            </BoardPopover>}
+    </div>);
 }

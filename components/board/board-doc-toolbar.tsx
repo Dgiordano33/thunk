@@ -59,7 +59,7 @@ export function BoardDocToolbar({ editor, onComment }: { editor: Editor; onComme
     };
     const run = (a: Action) => a.label === 'Link' ? (setLink(editor.getAttributes('link').href ?? ''), setError('')) : a.run(editor);
     const render = (list: Action[], offset: number) => list.map((a, i) => <Button key={a.label} size="icon-sm" variant={active[offset + i] ? 'secondary' : 'ghost'} aria-label={a.label} aria-pressed={active[offset + i]} title={a.label} onMouseDown={e => e.preventDefault()} onClick={() => run(a)}><a.icon /></Button>);
-    return <BubbleMenu editor={editor} pluginKey={MENU} options={{ placement: 'top', offset: 8, strategy: 'fixed' }} appendTo={() => document.body} shouldShow={({ editor, state }) => editor.isEditable && !state.selection.empty} className="z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
+    return <BubbleMenu data-editor-control editor={editor} pluginKey={MENU} options={{ placement: 'top', offset: 8, strategy: 'fixed' }} appendTo={() => document.body} shouldShow={({ editor, state }) => editor.isEditable && !state.selection.empty} className="z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
       {link === null ? <>
         {render(marks, 0)}
         <Separator orientation="vertical" className="mx-0.5 h-5" />

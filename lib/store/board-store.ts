@@ -1,146 +1,203 @@
 'use client';
 import { create } from 'zustand';
 import type { Board, Card, Snapshot } from '@/lib/board/types';
-import { emptyFocus, focusIds, type Focus } from '@/lib/board/focus';
 import { stack } from '@/lib/board/layout';
-const GEOMETRY = new Set(['x', 'y', 'width', 'height', 'below']);
+import { changedKeys, equal, historyDiff, type BoardContent, type BoardDiff } from '@/lib/board/history';
+import type { Point } from '@/lib/board/interaction';
+
+const GEOMETRY = new Set(['x', 'y', 'width', 'height', 'below', 'fixedWidth', 'z']);
 type Dirty = Record<string, Partial<Card>>;
-/** Moves stacked cards back under their source, recording each move as an unsaved edit. */
+type Size = { width?: number; height: number };
+type BoardMeta = Partial<Board> & { rev: number };
+type Results = { cards: Card[]; deleted?: string[]; board?: BoardMeta };
+type Editing = { id: string; at?: Point };
+
 function settle(cards: Card[], dirty: Dirty) {
     const moves = stack(cards);
-    if (!Object.keys(moves).length)
-        return { cards, dirty };
+    if (!Object.keys(moves).length) return { cards, dirty };
     const next = { ...dirty };
-    for (const [id, at] of Object.entries(moves))
-        next[id] = { ...next[id], ...at };
+    for (const [id, at] of Object.entries(moves)) next[id] = { ...next[id], ...at };
     return { cards: cards.map(c => moves[c.id] ? { ...c, ...moves[c.id] } : c), dirty: next };
 }
-/** A local draft is only created on the server once it holds something. */
 const worthSaving = (c: Card) => !!c.markdown.trim() || c.comments.length > 0;
-export const useBoard = create<{
+
+type State = {
+    key: string;
     board: Board | null;
     cards: Card[];
+    saved: Record<string, Card>;
     dirty: Dirty;
-    /** Text blocks that exist only in this tab until the user types into them. */
+    sizes: Record<string, Size>;
     drafts: Record<string, true>;
+    selected: string[];
+    selectedEdge: string | null;
+    editing: Editing | null;
     error: string | null;
-    focus: Focus;
-    /** A block being typed for the first time: its focus outline stays hidden until it loses focus. */
-    quiet: string | null;
-    init: (s: Snapshot) => void;
-    edit: (id: string, p: Partial<Card>) => void;
-    /** Several cards' edits, settled once, like a gesture that moved a group. */
-    editMany: (patches: Record<string, Partial<Card>>) => void;
-    merge: (c: Card) => void;
-    /** Adds a block locally, without a server round trip. */
-    draft: (c: Card) => void;
-    /** Drops a card from local state (after deleting it, or when discarding a draft). */
+    init: (key: string, snapshot: Snapshot) => void;
+    select: (ids: string[], edge?: string | null) => void;
+    edit: (id: string, patch: Partial<Card>) => void;
+    editMany: (patches: Dirty) => void;
+    measure: (id: string, size: Size) => void;
+    draft: (card: Card) => void;
     discard: (id: string) => void;
-    setFocus: (f: Partial<Focus>) => void;
-    /** Make `id` the focus anchor; picking something outside the current focus starts a fresh one. */
-    anchor: (id: string) => void;
-    /** Shift-click: add the item to the focus, or take it out if it is already in. */
-    toggle: (id: string) => void;
-    clearFocus: () => void;
-}>((set, get) => ({
-    board: null, cards: [], dirty: {}, drafts: {}, error: null, focus: emptyFocus, quiet: null,
-    init: s => set({ ...s, dirty: {}, drafts: {}, error: null, focus: emptyFocus }),
-    edit: (id, p) => set(s => !s.cards.some(c => c.id === id) ? {} : settle(s.cards.map(c => c.id === id ? { ...c, ...p } : c), { ...s.dirty, [id]: { ...s.dirty[id], ...p } })),
+    merge: (card: Card) => void;
+    install: (results: Results, external?: boolean) => BoardDiff;
+};
+
+export const useBoard = create<State>((set, get) => ({
+    key: '', board: null, cards: [], saved: {}, dirty: {}, sizes: {}, drafts: {}, selected: [], selectedEdge: null, editing: null, error: null,
+    init: (key, s) => set({ ...s, key, saved: Object.fromEntries(s.cards.map(c => [c.id, c])), dirty: {}, sizes: {}, drafts: {},
+        error: null, selected: [], selectedEdge: null, editing: null }),
+    select: (selected, selectedEdge = null) => set({ selected, selectedEdge }),
+    edit: (id, patch) => get().editMany({ [id]: patch }),
     editMany: patches => set(s => {
-        const ids = Object.keys(patches).filter(id => s.cards.some(c => c.id === id));
-        if (!ids.length) return {};
         const dirty = { ...s.dirty };
-        for (const id of ids) dirty[id] = { ...dirty[id], ...patches[id] };
-        return settle(s.cards.map(c => patches[c.id] ? { ...c, ...patches[c.id] } : c), dirty);
+        const cards = s.cards.map(c => {
+            if (!patches[c.id]) return c;
+            dirty[c.id] = { ...dirty[c.id], ...patches[c.id] };
+            const next = { ...c, ...patches[c.id] };
+            if (patches[c.id].chart) {
+                const baseline = c.baselineChart ?? c.chart;
+                next.baselineChart = equal(baseline, next.chart) ? undefined : baseline;
+            }
+            return next;
+        });
+        return settle(cards, dirty);
     }),
-    merge: c => set(s => { const old = s.cards.find(x => x.id === c.id); if (old && old.rev >= c.rev)
-        return {}; const local = s.dirty[c.id];
-        if (local && !Object.keys(local).every(k => GEOMETRY.has(k)))
-            return { error: 'This card changed remotely. Copy your unsaved text before reloading.' };
-        const next = { ...c, ...local }; return settle(old ? s.cards.map(x => x.id === c.id ? next : x) : [...s.cards, next], s.dirty); }),
-    draft: c => set(s => ({ cards: [...s.cards, c], drafts: { ...s.drafts, [c.id]: true } })),
-    discard: id => set(s => { const dirty = { ...s.dirty }, drafts = { ...s.drafts }; delete dirty[id]; delete drafts[id];
-        return { cards: s.cards.filter(x => x.id !== id), dirty, drafts, quiet: s.quiet === id ? null : s.quiet, focus: { ...s.focus, anchorId: s.focus.anchorId === id ? null : s.focus.anchorId, add: s.focus.add.filter(x => x !== id) } }; }),
-    setFocus: f => set(s => ({ focus: { ...s.focus, ...f } })),
-    anchor: id => set(s => s.focus.anchorId === id ? {} : { quiet: null, focus: focusIds(s.cards, s.focus).includes(id) ? { ...s.focus, anchorId: id, remove: s.focus.remove.filter(x => x !== id) } : { ...emptyFocus, anchorId: id } }),
-    toggle: id => { const { focus, cards } = get(), inside = focusIds(cards, focus).includes(id); set({ focus: inside ? { ...focus, add: focus.add.filter(x => x !== id), remove: [...focus.remove, id] } : { ...focus, add: [...focus.add, id], remove: focus.remove.filter(x => x !== id) } }); },
-    clearFocus: () => set({ focus: emptyFocus, quiet: null }),
+    measure: (id, size) => set(s => {
+        const card = s.cards.find(c => c.id === id);
+        if (!card || Math.abs(card.height - size.height) < 2 && (size.width === undefined || Math.abs(card.width - size.width) < 2)) return {};
+        return { ...settle(s.cards.map(c => c.id === id ? { ...c, ...size } : c), s.dirty), sizes: { ...s.sizes, [id]: size } };
+    }),
+    draft: card => set(s => ({ cards: [...s.cards, card], drafts: { ...s.drafts, [card.id]: true } })),
+    discard: id => { get().install({ cards: [], deleted: [id] }); },
+    merge: card => { get().install({ cards: [card] }, true); },
+    install: ({ cards: received, deleted, board }, external) => {
+        const state = get(), save = { ...state.saved }, cards = new Map(state.cards.map(c => [c.id, c]));
+        const dirty = { ...state.dirty }, sizes = { ...state.sizes }, drafts = { ...state.drafts };
+        let error = state.error;
+        for (const next of received) {
+            const before = save[next.id], local = dirty[next.id];
+            if (external && before && before.rev >= next.rev) continue;
+            if (!external && before && before.rev > next.rev) continue;
+            save[next.id] = next;
+            const conflicts = external && before && local && changedKeys(before, next).some(key =>
+                key in local && !GEOMETRY.has(key) && local[key] !== next[key]);
+            if (external && before && (before.markdown !== next.markdown || before.width !== next.width || before.height !== next.height))
+                delete sizes[next.id];
+            const revision = conflicts ? cards.get(next.id)?.rev ?? before.rev : next.rev;
+            cards.set(next.id, { ...next, ...sizes[next.id], ...local, rev: revision });
+            if (conflicts) error = 'This card changed while you were editing. Copy your text before reloading.';
+        }
+        for (const id of deleted ?? []) {
+            if (external && dirty[id]) { error = 'A card you’re editing was removed. Copy your text before reloading.'; continue; }
+            delete save[id]; delete dirty[id]; delete drafts[id]; delete sizes[id]; cards.delete(id);
+        }
+        const nextBoard = state.board && board && board.rev >= state.board.rev ? { ...state.board, ...board } : state.board;
+        set({ ...settle([...cards.values()], dirty), saved: save, drafts, sizes, error, board: nextBoard,
+            selected: state.selected.filter(id => cards.has(id)),
+            selectedEdge: nextBoard?.edges.some(e => e.id === state.selectedEdge) ? state.selectedEdge : null,
+            editing: state.editing && cards.has(state.editing.id) ? state.editing : null,
+        });
+        return historyDiff({ cards: Object.values(state.saved), edges: state.board?.edges ?? [] },
+            { cards: Object.values(save), edges: nextBoard?.edges ?? [] });
+    },
 }));
-/** Edits that still need saving: empty drafts are left alone until they get content. */
-export function unsavedIds() {
-    const { dirty, drafts, cards } = useBoard.getState();
-    return Object.keys(dirty).filter(id => { const c = cards.find(x => x.id === id); return !drafts[id] || !c || worthSaving(c); });
+
+export function boardContent(): BoardContent {
+    const s = useBoard.getState();
+    return { cards: s.cards.filter(c => !s.drafts[c.id] || worthSaving(c)), edges: s.board?.edges ?? [] };
 }
-export async function boardRequest(url: string, method = 'GET', body?: unknown) {
+
+export function unsavedIds(state = useBoard.getState()) {
+    const { dirty, drafts, cards, sizes } = state;
+    return [...new Set([...Object.keys(dirty), ...Object.keys(sizes)])].filter(id => {
+        const card = cards.find(c => c.id === id);
+        return !!card && (!drafts[id] || worthSaving(card));
+    });
+}
+
+export async function boardRequest<T = Record<string, never>>(url: string, method = 'GET', body?: unknown): Promise<T> {
     const r = await fetch(url, { method, ...(body instanceof FormData ? { body } : body !== undefined ? { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {}) });
     const data = await r.json();
-    if (!r.ok)
-        throw new Error(data.error || 'Request failed');
+    if (!r.ok) throw new Error(data.error || 'Request failed');
     return data;
 }
+
 let saving: Promise<void> = Promise.resolve();
-/** The revision each card's last save returned, for saves that run after the store has moved on to another board. */
 const savedRevs = new Map<string, number>();
+
+function draftBody(card: Card) {
+    const { id, kind, title, markdown, contentJson, x, y, width, height, fixedWidth, comments } = card;
+    return { id, kind, title, markdown, contentJson, x, y, width, height, fixedWidth, comments };
+}
+
+async function persist(state: State, id: string, detached = false) {
+    const card = state.cards.find(c => c.id === id);
+    if (!card) return;
+    const base = `${state.key}/cards`, patch = state.dirty[id], size = state.sizes[id];
+    const previous = savedRevs.get(id), create = state.drafts[id] && (!detached || !previous);
+    const baseRev = detached ? Math.max(card.rev, previous ?? 0) : card.rev;
+    let saved: Card | undefined;
+    if (create) {
+        ({ card: saved } = await boardRequest<{ card: Card }>(base, 'POST', draftBody(card)));
+    } else if (patch) {
+        ({ card: saved } = await boardRequest<{ card: Card }>(`${base}/${id}`, 'PATCH', { ...patch, baseRev }));
+    }
+    if (size && !create && !detached) {
+        ({ card: saved } = await boardRequest<{ card: Card }>(`${base}/${id}/measure`, 'PATCH', { ...size, baseRev: saved?.rev ?? baseRev }));
+    }
+    if (!saved) return;
+    savedRevs.set(id, saved.rev);
+    const current = useBoard.getState();
+    if (current.key !== state.key || detached && current.dirty[id] !== patch) return;
+    // The card was discarded while this save was in flight; don't bring it back.
+    if (!current.cards.some(c => c.id === id)) {
+        if (create) void boardRequest(`${base}/${id}`, 'DELETE', { baseRev: saved.rev }).catch(() => {});
+        return;
+    }
+    const dirty = { ...current.dirty }, drafts = { ...current.drafts }, sizes = { ...current.sizes };
+    delete drafts[id];
+    if (sizes[id] === size) delete sizes[id];
+    const remaining = { ...dirty[id] };
+    for (const key of Object.keys(patch ?? {}) as (keyof Card)[])
+        if (remaining[key] === patch?.[key]) delete remaining[key];
+    if (Object.keys(remaining).length) dirty[id] = remaining;
+    else delete dirty[id];
+    useBoard.setState({ dirty, drafts, sizes });
+    current.install({ cards: [saved] });
+}
+
 export function flushAll(projectId: string, boardId = 'main'): Promise<void> {
-    const base = `${boardBase(projectId, boardId)}/cards`;
-    saving = saving.catch(() => { }).then(async () => {
-        for (let id = unsavedIds()[0]; id; id = unsavedIds()[0]) {
-            const s = useBoard.getState(), patch = s.dirty[id], card = s.cards.find(c => c.id === id);
-            if (!card) {
-                useBoard.setState(now => { const dirty = { ...now.dirty }; delete dirty[id]; return { dirty }; });
-                continue;
-            }
-            const data = s.drafts[id]
-                ? await boardRequest(base, 'POST', { id, kind: 'doc', title: card.title, markdown: card.markdown, ...(card.contentJson ? { contentJson: card.contentJson } : {}), x: card.x, y: card.y, width: card.width, height: card.height })
-                : await boardRequest(`${base}/${id}`, 'PATCH', { ...patch, baseRev: card.rev });
-            savedRevs.set(id, data.card.rev);
-            useBoard.setState(now => { const dirty = { ...now.dirty }, drafts = { ...now.drafts }; delete drafts[id]; if (dirty[id] === patch)
-                delete dirty[id];
-            else {
-                const remaining = { ...dirty[id] };
-                for (const key of Object.keys(patch) as (keyof Card)[])
-                    if (remaining[key] === patch[key])
-                        delete remaining[key];
-                if (Object.keys(remaining).length)
-                    dirty[id] = remaining;
-                else
-                    delete dirty[id];
-            } return { dirty, drafts, cards: now.cards.map(c => c.id === id ? { ...data.card, ...dirty[id] } : c) }; });
+    const key = boardBase(projectId, boardId);
+    saving = saving.catch(() => {}).then(async () => {
+        for (;;) {
+            const state = useBoard.getState();
+            if (state.key !== key) break;
+            const id = unsavedIds(state)[0];
+            if (!id) break;
+            await persist(state, id);
         }
     });
     return saving;
 }
-/**
- * Saves what a board still has unsaved as it unmounts. The next board may load into the store before the
- * saves run, so this captures the edits first and writes them without reading the store back.
- */
-const mounted = new Map<string, number>();
-/** Marks a board's view as mounted; the returned cleanup unmarks it and saves what it left unsaved. */
+
 export function mountBoard(projectId: string, boardId = 'main') {
     const key = boardBase(projectId, boardId);
-    mounted.set(key, (mounted.get(key) ?? 0) + 1);
     return () => {
-        mounted.set(key, mounted.get(key)! - 1);
-        flushDetached(projectId, boardId);
+        const state = useBoard.getState();
+        if (state.key !== key) return;
+        const ids = unsavedIds(state).filter(id => state.dirty[id]);
+        saving = saving.catch(() => {}).then(async () => {
+            for (const id of ids) {
+                if (useBoard.getState().key === key && useBoard.getState().dirty[id] !== state.dirty[id]) continue;
+                await persist(state, id, true).catch(error => console.error('[thunk] saving canvas edits on leave failed', error));
+            }
+            for (const id of Object.keys(state.saved)) savedRevs.delete(id);
+        });
     };
 }
-function flushDetached(projectId: string, boardId = 'main') {
-    const ids = unsavedIds();
-    if (!ids.length) return;
-    const base = `${boardBase(projectId, boardId)}/cards`, s = useBoard.getState();
-    const jobs = ids.flatMap(id => { const card = s.cards.find(c => c.id === id); return card ? [{ id, card, patch: s.dirty[id], draft: !!s.drafts[id] }] : []; });
-    saving = saving.catch(() => { }).then(async () => {
-        for (const { id, card, patch, draft } of jobs) {
-            // Mounted again with the edit still pending (a dev remount): its own saves cover it.
-            if (mounted.get(boardBase(projectId, boardId)) && useBoard.getState().dirty[id]) continue;
-            const rev = Math.max(card.rev, savedRevs.get(id) ?? 0), created = savedRevs.has(id);
-            await (draft && !created
-                ? boardRequest(base, 'POST', { id, kind: 'doc', title: card.title, markdown: card.markdown, ...(card.contentJson ? { contentJson: card.contentJson } : {}), x: card.x, y: card.y, width: card.width, height: card.height })
-                : boardRequest(`${base}/${id}`, 'PATCH', { ...(draft ? { markdown: card.markdown, ...(card.contentJson ? { contentJson: card.contentJson } : {}) } : patch), baseRev: rev })).catch(e => console.error('[thunk] saving canvas edits on leave failed', e));
-        }
-    });
-}
-// Browser tests drive the store directly, like an agent edit arriving mid-gesture. Only in their dev server.
+
 if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_THUNK_E2E === '1')
     (window as unknown as { __thunkBoard: typeof useBoard }).__thunkBoard = useBoard;
 
