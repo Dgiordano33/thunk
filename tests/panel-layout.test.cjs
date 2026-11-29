@@ -41,9 +41,11 @@ test("both panel layouts render on the server without a browser", () => {
     "./workspace-panel": { WorkspacePanel: () => null },
     "./route-context": { WorkspaceBaseProvider: ({ children }) => children },
   });
-  for (const component of [ShellPanels, WorkspaceShell]) {
-    assert.match(renderToStaticMarkup(React.createElement(component, { children: "Panel content" })), /Panel content/);
-  }
+  const shell = renderToStaticMarkup(React.createElement(ShellPanels, { children: "Panel content" }));
+  assert.match(shell, /Panel content/);
+  assert.match(shell, /id="sidebar"[^>]*flex-basis:17%/);
+  assert.match(shell, /id="content"[^>]*flex-basis:83%/);
+  assert.match(renderToStaticMarkup(React.createElement(WorkspaceShell, { children: "Panel content" })), /Panel content/);
 });
 
 test("layouts are kept in cookies, read from the request on the server and document.cookie in the browser", (t) => {
