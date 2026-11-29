@@ -35,11 +35,12 @@ export async function flattenDrawing(card: Card): Promise<Blob> {
         throw new Error('Drawing rendering unavailable');
     ctx.fillStyle = 'white';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = '#1f1f1f';
     ctx.lineWidth = 3 * scale;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    const ink = { blue: '#245eb5', yellow: '#976400', green: '#146653', pink: '#a13665', violet: '#6a47a2', orange: '#b14620', gray: '#353b4d' };
     for (const s of card.strokes) {
+        ctx.strokeStyle = s.color ? ink[s.color] : '#1f1f1f';
         ctx.beginPath();
         s.points.forEach((p, i) => i ? ctx.lineTo(p.x * canvas.width, p.y * canvas.height) : ctx.moveTo(p.x * canvas.width, p.y * canvas.height));
         if (s.points.length === 1)

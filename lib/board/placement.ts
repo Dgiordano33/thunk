@@ -1,18 +1,31 @@
 import type { Card } from './types';
+import type { Port } from './connector';
+import { overlaps } from './focus';
 /** Gap between a card and one placed beside or below it. */
 export const GAP = 48;
 type Box = Pick<Card, 'x' | 'y' | 'width' | 'height'>;
-/** First free spot next to `source` (or the board origin) for a card of the given size, moving down past anything in the way. */
-export function placement(cards: Box[], source?: Box, width = 900, direction: 'right' | 'below' = 'right', height = 320) {
-    const x = source ? source.x + (direction === 'right' ? source.width + GAP : 0) : 40;
-    let y = source ? source.y + (direction === 'below' ? source.height + GAP : 0) : 40;
-    for (let i = 0; i < 500; i++) {
-        const hits = cards.filter(c => x < c.x + c.width + 24 && x + width + 24 > c.x && y < c.y + c.height + 24 && y + height + 24 > c.y);
-        if (!hits.length)
-            break;
-        y = Math.max(...hits.map(c => c.y + c.height)) + GAP;
+export type Placement = 'right' | 'below' | 'left' | 'above';
+export const placementSide: Record<Port, Placement> = { n: 'above', e: 'right', s: 'below', w: 'left' };
+/** Find the first free position on the requested side, stepping past obstacles on that axis. */
+export function placement(cards: Box[], source?: Box, width = 900, direction: Placement = 'right', height = 320) {
+    const at = {
+        x: source ? source.x + (direction === 'right' ? source.width + GAP : direction === 'left' ? -width - GAP : 0) : 40,
+        y: source ? source.y + (direction === 'below' ? source.height + GAP : direction === 'above' ? -height - GAP : 0) : 40,
+    };
+    // The original right-hand placement keeps a column. Quick-add above and left keep their requested side.
+    for (;;) {
+        const hits = cards.filter(c => overlaps({ ...at, width, height }, c, 24));
+        if (!hits.length) return at;
+        if (direction === 'above') at.y = Math.min(...hits.map(c => c.y)) - height - GAP;
+        else if (direction === 'left') at.x = Math.min(...hits.map(c => c.x)) - width - GAP;
+        else at.y = Math.max(...hits.map(c => c.y + c.height)) + GAP;
     }
-    return { x, y };
+}
+
+export function estimateWidth(markdown: string) {
+    // The client measures the fitted box with the actual font when it renders.
+    if (markdown.includes('thunk-block-v1')) return 900;
+    return Math.min(900, Math.max(48, ...markdown.split('\n').map(line => line.length * (/^#\s/.test(line) ? 14 : 8.5) + 20)));
 }
 /** Rough rendered height of markdown at `width`, so cards placed below it start close to their final spot before the browser measures it. */
 export function estimateHeight(markdown: string, width = 900) {

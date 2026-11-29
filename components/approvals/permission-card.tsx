@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PROVIDER_LABELS, providerOf } from "@/lib/agent/types";
 import { api } from "@/lib/client/api";
-import { useSession } from "@/lib/store/session-store";
+import { useSession, type PendingRequest } from "@/lib/store/session-store";
 
 const EXT_LANG: Record<string, string> = {
   ts: "typescript", tsx: "tsx", js: "javascript", jsx: "jsx", mjs: "javascript", json: "json", md: "markdown",
@@ -40,12 +40,18 @@ function previewOf(toolName: string, input: Record<string, unknown>) {
 export function PermissionCard({ requestId }: { requestId: string }) {
   const req = useSession((s) => s.requests[requestId]);
   const sessionId = useSession((s) => s.sessionId!);
-  const agent = PROVIDER_LABELS[providerOf(useSession((s) => s.meta?.model))];
+  const model = useSession((s) => s.meta?.model);
+  if (req?.kind !== "permission") return null;
+  return <PermissionRequest key={req.id} req={req} sessionId={sessionId} model={model}/>;
+}
+
+export function PermissionRequest({ req, sessionId, model }: { req: Extract<PendingRequest, { kind: "permission" }>; sessionId: string; model?: string }) {
+  const requestId = req.id;
+  const agent = PROVIDER_LABELS[providerOf(model)];
   const [denying, setDenying] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!req || req.kind !== "permission") return null;
 
   const input = (req.input ?? {}) as Record<string, unknown>;
   const pending = req.status === "pending";

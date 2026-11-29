@@ -9,6 +9,7 @@ export type FocusScope = {
     prompt?: string;
 };
 export type Scope = MentionScope | FocusScope;
+export type AskAgent = { agentId?: string; newAgent?: boolean; model?: string; allowRepoEdits?: boolean };
 /** Per-turn image cap; matches lib/prompts/schema.ts. */
 export const MAX_IMAGES = 5;
 export const isFocus = (scope?: Scope): scope is FocusScope => !!scope && 'focus' in scope;
@@ -25,20 +26,34 @@ export const isFresh = (c: Card) => unsent(c) || openThreads(c);
  * is tagged with this, so moves and height syncs do not invalidate it but new ink or pins do.
  */
 export const visualKey = (c: Card) => JSON.stringify([c.kind, c.kind === 'drawing' ? [c.width, c.height] : c.kind === 'chart' ? [c.width, c.chart] : null, c.strokes.map(s => [s.id, s.points.length]), c.comments.filter(t => t.x !== undefined || t.anchor).map(t => [t.id, t.x, t.y, t.anchor])]);
-/**
- * Cards to send. In a focus, `cards` is what is new in the group and `seen` is what the agent already has;
- * both are in reading order.
- */
-export function pendingOf(board: Board, cards: Card[], scope?: Scope) {
+/** Content identity is per agent. Layout and delivery timestamps do not change what they have read. */
+export function contentHash(c: Card) {
+    const text = JSON.stringify([
+        c.kind, c.title, c.markdown, c.color, c.shape, c.asset, c.chart,
+        c.strokes.map(({ id, color, points }) => [id, color, points]),
+        c.comments.map(({ id, body, quote, x, y, resolved, detached, anchor, replies }) =>
+            [id, body, quote, x, y, resolved, detached, anchor, replies.map(r => [r.id, r.body])]),
+    ]);
+    let a = 0x811c9dc5, b = 0x9e3779b9;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        a = Math.imul(a ^ code, 0x01000193);
+        b = Math.imul(b ^ code, 0x85ebca6b);
+    }
+    return `${a >>> 0}:${b >>> 0}`;
+}
+
+export function pendingOf(board: Board, cards: Card[], scope?: Scope, known = board.agents[0]?.seen ?? {}) {
     if (isFocus(scope)) {
-        const ids = new Set(scope.focus), group = cards.filter(c => ids.has(c.id)).sort(readingOrder);
-        return { cards: group.filter(isFresh), seen: group.filter(c => !isFresh(c)), tombstones: [] as string[] };
+        const ids = new Set(scope.focus), group = cards.filter(c => !c.prompt && ids.has(c.id)).sort(readingOrder);
+        const seen = group.filter(c => known[c.id] === contentHash(c)), seenIds = new Set(seen.map(c => c.id));
+        return { cards: group.filter(c => !seenIds.has(c.id)), seen, tombstones: [] as string[] };
     }
     if (scope)
         return { cards: cards.filter(c => c.id === scope.cardId && openThreads(c, scope.targetId)), seen: [] as Card[], tombstones: [] as string[] };
-    return { cards: cards.filter(isFresh).sort(readingOrder), seen: [] as Card[], tombstones: board.tombstones };
+    return { cards: cards.filter(c => !c.prompt && isFresh(c)).sort(readingOrder), seen: [] as Card[], tombstones: board.tombstones };
 }
-/** Visual cards whose image goes with this send, and (outside a focus) the ones over the cap that wait for the next send. */
+/** More images can wait for another batch. A selection is sent whole. */
 export function attachments(pending: Card[], scope?: Scope) {
     const visual = pending.filter(isVisual);
     return isFocus(scope) ? { attach: visual, held: [] as Card[] } : { attach: visual.slice(0, MAX_IMAGES), held: visual.slice(MAX_IMAGES) };

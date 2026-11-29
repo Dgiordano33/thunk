@@ -18,11 +18,12 @@ export function readOnlyViolation(tool: string, input: Record<string, unknown>):
 export const TOP_CHIEF_DISALLOWED_TOOLS = [...CHIEF_DISALLOWED_TOOLS, "Bash"];
 /** Sessions that coordinate or research and must not write: the chiefs, scout workers, and memory proposal sessions. */
 export function readOnlySession(origin?: SessionOrigin | null) {
-  return origin?.kind === "chief" || origin?.kind === "top_chief" || origin?.kind === "memory" || (origin?.kind === "worker" && Boolean(origin.scout));
+  return origin?.kind === "chief" || origin?.kind === "top_chief" || origin?.kind === "memory" || (origin?.kind === "worker" && Boolean(origin.scout)) || (origin?.kind === "board" && Boolean(origin.readOnly));
 }
 /** The denial a read-only session gets, ending with what to do instead. */
 export function readOnlyDenial(origin: SessionOrigin | null | undefined, reason: string) {
   if (origin?.kind === "memory") return `Read-only session: ${reason}. Memory changes go through review; call memory_propose with the change instead.`;
+  if (origin?.kind === "board") return `Read-only canvas agent: ${reason}. Use the canvas tools to deliver the work.`;
   return origin?.kind === "chief" ? `Read-only session: ${reason}. The chief coordinates work; delegate this to a worker.` : `Read-only session: ${reason}. Scouts change nothing; report what should change, and delegate this to a worker.`;
 }
 export const disallowedToolsFor = (origin?: SessionOrigin | null) => origin?.kind === "top_chief" ? TOP_CHIEF_DISALLOWED_TOOLS : readOnlySession(origin) ? CHIEF_DISALLOWED_TOOLS : null;
@@ -31,6 +32,7 @@ export function asksChiefFirst(live: { meta: { origin?: SessionOrigin | null } }
   return live.meta.origin?.kind === "worker" && Boolean(live.meta.origin.chiefSessionId);
 }
 export function teamPrompt(origin?: SessionOrigin | null) {
+  if (origin?.kind === "board" && origin.readOnly) return "You share the canvas checkout with other agents. Read repository files without modifying them. Use the canvas tools to write on the canvas.";
   if (origin?.kind === "top_chief") return TOP_CHIEF_PROMPT;
   if (origin?.kind === "chief") {
     const limits = readLimits();

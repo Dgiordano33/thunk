@@ -1,138 +1,286 @@
+import 'server-only';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import 'server-only';
-import { startSession, resumeSession, liveMeta, subscribe, emit, pushUserMessage, closeSession, getSession, isTerminated, setState, type LiveSession } from '@/lib/agent';
+import { startSession, resumeSession, subscribe, emit, pushUserMessage, closeSession, getSession, isTerminated, setState, type LiveSession } from '@/lib/agent';
 import { providerOf } from '@/lib/agent/types';
 import { boardModel } from './model';
 import { getSessionRow } from '@/lib/db/repo/sessions';
 import { ensureBoardWorkspace } from './workspace';
 import { withFileLock } from '@/lib/notes/file-write';
 import { boardFor } from './service';
-import { addCard, assetBytes, lock, readBoard, saveBoard, saveCard, snapshot } from './store';
-import { MAX_IMAGES, attachments, isFocus, openThreads, pendingOf, readingOrder, visualKey, type Scope } from './pending';
-import type { Card } from './types';
+import { assetBytes, boardSnapshot, commitChanges, lock, readBoard, saveBoard, snapshot, type BoardRecord } from './store';
+import { MAX_IMAGES, attachments, contentHash, isFocus, openThreads, pendingOf, visualKey, type AskAgent, type Scope } from './pending';
+import { MAX_CARD_TEXT, type CanvasAgent, type Card } from './types';
 import { HttpError } from '@/lib/api/errors';
 import { payload } from './payload';
 import type { PromptImage } from '@/lib/prompts/schema';
-export async function ensureBoardSession(projectId: string, boardId = 'main') {
-    return withFileLock(`board-session:${projectId}:${boardId}`, async () => {
-        const { dir } = await boardFor(projectId, boardId);
-        const workspace = await ensureBoardWorkspace(projectId, boardId), board = await readBoard(dir), model = boardModel(board);
-        // A session from a replaced workspace starts over in the new one; the transcript is carried across.
-        const previous = board.agent ? liveMeta(board.agent.sessionId) ?? await getSessionRow(board.agent.sessionId) : null;
-        let live = previous?.workspaceId === workspace.id && board.agent ? await resumeSession(board.agent.sessionId) : null, fresh = false;
-        // Claude and Codex transcripts aren't interchangeable: a provider change starts the conversation over.
-        if (live && providerOf(live.meta.model) !== providerOf(model)) {
-            closeSession(live.id);
-            live = null;
-            fresh = true;
-        }
-        if (live && live.meta.model !== model) await applyModel(live, model);
-        if (!live) {
-            live = await startSession({ workspaceId: workspace.id, model, permissionMode: 'default', title: board.name ?? 'Canvas', origin: { kind: 'board', boardId }, resumeSdkSessionId: fresh ? undefined : board.agent?.sdkSessionId ?? undefined });
-        }
-        const session = live;
-        await lock(dir, async () => { const b = await readBoard(dir); b.agent = { sessionId: session.id, sdkSessionId: session.meta.sdkSessionId ?? board.agent?.sdkSessionId ?? null }; await saveBoard(dir, b); });
-        if (!watched.has(session)) {
-            watched.add(session);
-            let hadOp = false;
-            subscribe(session, e => {
-                if ((e.type === 'user_message' && !e.queued) || e.type === 'message_dequeued')
-                    hadOp = false;
-                if (e.type === 'board_op')
-                    hadOp = true;
-                if (e.type === 'init')
-                    void lock(dir, async () => { const b = await readBoard(dir); b.agent = { sessionId: session.id, sdkSessionId: e.sdkSessionId }; await saveBoard(dir, b); }).catch(console.error);
-                if (e.type === 'turn_complete' && !hadOp && e.markdown.length > 280)
-                    void lock(dir, async () => { const card = await addCard(dir, { markdown: e.markdown, baselineMarkdown: e.markdown, title: 'Response', author: 'agent', sentAt: new Date().toISOString() }); emit(session, { type: 'board_op', boardId, op: { card } }); }).catch(console.error);
-            });
-        }
-        return session;
-    });
+import { agentName } from './actors';
+import { agentWork } from './agent-work';
+import { reserveArea } from './areas';
+import { bounds } from './focus';
+import { boardKey, emitBoardEvent, type BoardAddress } from './events';
+import { activeBoardTurns, boardTurn, finishBoardTurn, setBoardQueue, startBoardTurn } from './presence';
+
+const LIMIT = 4;
+type AgentState = 'stopped' | 'idle' | 'busy';
+type Pick = { agent?: CanvasAgent; retire?: CanvasAgent; wait?: boolean };
+
+export function pickCanvasAgent(agents: CanvasAgent[], status: (agent: CanvasAgent) => AgentState, ask: boolean, options: AskAgent = {}): Pick {
+    const primary = agents[0];
+    const named = options.agentId ? agents.find(a => a.id === options.agentId) : undefined;
+    if (options.agentId && !named) throw new HttpError(404, 'Canvas agent not found');
+    const existing = named ?? (!ask || !options.newAgent && primary && status(primary) !== 'busy' ? primary : undefined);
+    if (existing && status(existing) === 'busy') return { wait: true };
+    if (existing && status(existing) === 'idle') return { agent: existing };
+    const live = agents.filter(agent => status(agent) !== 'stopped');
+    if (live.length < LIMIT) return { agent: existing };
+    // Keep a free runtime slot without throwing away the idle agent's transcript or its seen cards.
+    const retire = live.findLast(agent => status(agent) === 'idle');
+    return retire ? { agent: existing, retire } : { wait: true };
 }
-/** Switches a live session's model in place. Codex can't, so it keeps its model until the session next starts. */
+
+type Job = { scope?: Scope; options?: AskAgent };
+const g = globalThis as typeof globalThis & {
+    __thunkCanvasQueues?: Map<string, Job[]>;
+    __thunkCanvasTurnWatchers?: WeakSet<LiveSession>;
+};
+const queues = (g.__thunkCanvasQueues ??= new Map());
+const watched = (g.__thunkCanvasTurnWatchers ??= new WeakSet());
+
+function statusOf(address: BoardAddress, agent: CanvasAgent): AgentState {
+    const live = getSession(agent.sessionId);
+    if (!live || isTerminated(live) || live.driver.isClosed) return 'stopped';
+    if (live.meta.status === 'idle' && !boardTurn(address, live.id)) return 'idle';
+    return 'busy';
+}
+
 async function applyModel(live: LiveSession, model: string) {
-    if (providerOf(model) === 'codex') return;
     await live.driver.setModel(model);
     live.meta.model = model;
     setState(live, live.meta.status);
 }
-/**
- * Applies a model change to a board's live agent, when it has one. A different provider can't continue the
- * same transcript, so that closes the session and forgets it; the next send starts a new one.
- */
-export async function changeBoardModel(dir: string) {
-    await lock(dir, async () => {
-        const board = await readBoard(dir), live = board.agent ? getSession(board.agent.sessionId) : undefined, model = boardModel(board);
-        // A session that isn't running picks the model up when the next send resumes it.
-        if (!live || isTerminated(live) || live.meta.model === model) return;
-        if (providerOf(model) === providerOf(live.meta.model)) return applyModel(live, model);
-        closeSession(live.id);
-        board.agent = null;
-        await saveBoard(dir, board);
+
+async function sessionPlan(board: BoardRecord, existing: CanvasAgent | undefined, options: AskAgent) {
+    const previous = existing && (getSession(existing.sessionId)?.meta ?? await getSessionRow(existing.sessionId));
+    const model = options.model ?? existing?.model ?? previous?.model ?? boardModel(board);
+    const sameProvider = !previous || providerOf(previous.model) === providerOf(model);
+    return { previous, model, sameProvider, seen: sameProvider ? existing?.seen ?? {} : {} };
+}
+
+/** The caller holds the board lock from send validation through session activation. */
+async function activateSession(
+    address: BoardAddress, dir: string, board: BoardRecord, workspaceId: string, existing: CanvasAgent | undefined,
+    options: AskAgent, { previous, model, sameProvider, seen }: Awaited<ReturnType<typeof sessionPlan>>,
+) {
+    const index = board.agents.findIndex(a => a.id === existing?.id);
+    const position = index < 0 ? board.agents.length : index;
+    const id = existing?.id ?? crypto.randomUUID(), readOnly = position > 0 && !options.allowRepoEdits;
+    const title = agentName(board.agents, position, boardModel(board), model);
+    const origin = { kind: 'board' as const, boardId: address.boardId, agentId: id, readOnly };
+    const priorOrigin = previous?.origin;
+    const sameAccess = (priorOrigin?.kind === 'board' && !!priorOrigin.readOnly) === readOnly;
+    // Codex chooses its model when starting a thread. Claude can switch while idle.
+    const canResume = existing && previous?.workspaceId === workspaceId && sameProvider && sameAccess &&
+        (providerOf(model) === 'claude' || previous?.model === model);
+    let live = canResume ? await resumeSession(existing.sessionId) : null;
+    if (!live) {
+        if (existing) closeSession(existing.sessionId);
+        live = await startSession({
+            workspaceId, model, permissionMode: 'default', title, origin,
+            resumeSdkSessionId: existing && sameProvider ? existing.sdkSessionId ?? undefined : undefined,
+        });
+    } else if (live.meta.model !== model) {
+        await applyModel(live, model);
+    }
+    live.meta.title = title;
+    live.meta.origin = origin;
+    const agent: CanvasAgent = {
+        id, sessionId: live.id, sdkSessionId: live.meta.sdkSessionId ?? (sameProvider ? existing?.sdkSessionId ?? null : null),
+        model, seen,
+    };
+    if (index >= 0) board.agents[index] = agent;
+    else board.agents.push(agent);
+    await saveBoard(dir, board);
+    watch(live, address, dir, id);
+    return { live, agent };
+}
+
+/** Start or resume the selected agent in the canvas's shared workspace. */
+export async function ensureBoardSession(projectId: string, boardId = 'main', agent?: CanvasAgent, options: AskAgent = {}) {
+    const { dir } = await boardFor(projectId, boardId);
+    const workspace = await ensureBoardWorkspace(projectId, boardId);
+    return lock(dir, async () => {
+        const board = await readBoard(dir);
+        const existing = agent ? board.agents.find(a => a.id === agent.id) ?? agent : options.newAgent ? undefined : board.agents[0];
+        const plan = await sessionPlan(board, existing, options);
+        return activateSession({ projectId, boardId }, dir, board, workspace.id, existing, options, plan);
     });
 }
-// Pinned to globalThis so a dev hot reload does not attach a second listener (which duplicated fallback cards).
-const watched: WeakSet<object> = ((globalThis as { __thunkBoardWatched?: WeakSet<object> }).__thunkBoardWatched ??= new WeakSet());
+
+function watch(live: LiveSession, address: BoardAddress, dir: string, agentId: string) {
+    if (watched.has(live)) return;
+    watched.add(live);
+    let finishing: Promise<unknown> = Promise.resolve();
+    subscribe(live, event => {
+        if (event.type === 'init') void lock(dir, async () => {
+            const board = await readBoard(dir), current = board.agents.find(a => a.id === agentId);
+            if (current?.sessionId !== live.id) return;
+            current.sdkSessionId = event.sdkSessionId;
+            await saveBoard(dir, board);
+        }).catch(console.error);
+        if (event.type === 'turn_complete') {
+            const run = boardTurn(address, live.id);
+            if (!run) return;
+            finishing = (async () => {
+                if (event.markdown.length <= 280) {
+                    if (event.markdown) emitBoardEvent(address, { type: 'notice', message: event.markdown });
+                    return;
+                }
+                const board = await readBoard(dir);
+                if (board.journal?.some(j => j.id === run.id)) return;
+                const markdown = event.markdown.slice(0, MAX_CARD_TEXT);
+                const result = await agentWork(dir, address, live).write('Writing a response', out =>
+                    out.add({ title: 'Response', markdown, baselineMarkdown: markdown }));
+                for (const card of result.cards) emit(live, { type: 'board_op', boardId: address.boardId, op: { card } });
+            })().catch(error => emitBoardEvent(address, { type: 'notice', message: String(error), error: true }));
+        }
+        if (event.type === 'status' && ['idle', 'closed', 'error'].includes(event.state)) {
+            const run = boardTurn(address, live.id);
+            void finishing.then(() => {
+                if (run) finishBoardTurn(address, live.id, run.id);
+                return drainQueue(address, dir);
+            }).catch(console.error);
+        }
+    });
+}
+
 const ATTACHABLE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-/** The image the agent sees for a visual card: the flattened upload when it matches the card, else the raw asset if the model accepts it. */
 async function imageFor(dir: string, c: Card): Promise<PromptImage> {
     const key = await readFile(path.join(dir, 'assets', `${c.id}.annotated.key`), 'utf8').catch(() => null);
     const annotated = key === visualKey(c), marked = c.strokes.length > 0 || c.comments.some(t => t.x !== undefined);
     if (!annotated && (c.kind === 'drawing' || marked || !ATTACHABLE.has(c.mime ?? '')))
-        throw new HttpError(409, `${c.kind === 'drawing' ? 'A drawing' : 'An image'} changed while sending. Send again.`);
+        throw new HttpError(409, 'A visual card changed while sending. Send again.');
     const bytes = annotated ? await readFile(path.join(dir, 'assets', `${c.id}.annotated.png`)) : await assetBytes(dir, c);
     const mime = (annotated ? 'image/png' : c.mime) as PromptImage['mediaType'];
     return { type: 'file', filename: c.asset ?? `${c.id}.png`, mediaType: mime, url: `data:${mime};base64,${bytes.toString('base64')}` };
 }
-/**
- * Sends the scope's pending work to the board agent. `sent` is false when there was nothing new to send;
- * `held` counts images left pending for the next send because of the per-turn cap.
- */
-export async function sendBoard(projectId: string, scope?: Scope, boardId = 'main') {
-    const live = await ensureBoardSession(projectId, boardId), { dir } = await boardFor(projectId, boardId);
+
+type SendResult = { sessionId?: string; sent: boolean; held: number; queued: number; wait?: boolean };
+
+async function sendNow(address: BoardAddress, dir: string, { scope, options }: Job): Promise<SendResult> {
+    const { projectId, boardId } = address;
+    const state = await lock(dir, () => snapshot(dir));
+    const text = isFocus(scope) ? scope.prompt?.trim() : undefined, ask = isFocus(scope);
+    const pick = (state: Awaited<ReturnType<typeof snapshot>>) =>
+        pickCanvasAgent(state.board.agents, a => statusOf(address, a), ask, options);
+    const noWork = ({ cards, seen, tombstones }: ReturnType<typeof pendingOf>) => {
+        const group = [...cards, ...seen];
+        return ask ? !group.length || !text && group.every(c => c.kind === 'doc' && !c.markdown.trim() && !openThreads(c))
+            : !cards.length && !tombstones.length;
+    };
+    const { agent, wait } = pick(state);
+    const idle = { sessionId: agent?.sessionId, sent: false, held: 0, queued: 0 };
+    if (noWork(pendingOf(state.board, state.cards, scope))) return idle;
+    if (wait) return { ...idle, wait: true };
+
+    const workspace = await ensureBoardWorkspace(projectId, boardId);
     return lock(dir, async () => {
-        const state = await snapshot(dir), pending = pendingOf(state.board, state.cards, scope), focus = isFocus(scope);
-        const idle = { sessionId: live.id, sent: false, held: 0 };
-        const text = focus ? scope.prompt?.trim() : undefined, group = [...pending.cards, ...pending.seen].sort(readingOrder);
-        if (focus && (text ? !group.length : pending.cards.every(c => c.kind === 'doc' && !c.markdown.trim() && !openThreads(c))))
-            return idle;
+        const latest = await snapshot(dir);
+        const { agent, retire, wait } = pick(latest);
+        const result = { ...idle, sessionId: agent?.sessionId };
+        if (wait) return { ...result, wait: !noWork(pendingOf(latest.board, latest.cards, scope)) };
+        const plan = await sessionPlan(latest.board, agent, options ?? {});
+        const pending = pendingOf(latest.board, latest.cards, scope, plan.seen);
+        if (noWork(pending)) return result;
+        const group = [...pending.cards, ...pending.seen];
         const { attach, held } = attachments(pending.cards, scope);
-        if (attach.length > MAX_IMAGES)
-            throw new HttpError(400, `Focus has ${attach.length} new images or drawings; send at most ${MAX_IMAGES} at once.`);
+        if (attach.length > MAX_IMAGES) throw new HttpError(400, `The selection has ${attach.length} new visual cards. Send up to ${MAX_IMAGES} at once.`);
+        const images = await Promise.all(attach.map(c => imageFor(dir, c)));
         const heldIds = new Set(held.map(c => c.id)), cards = pending.cards.filter(c => !heldIds.has(c.id));
-        if (!cards.length && !pending.tombstones.length && !text)
-            return idle;
-        const images: PromptImage[] = [];
-        for (const c of attach)
-            images.push(await imageFor(dir, c));
-        const now = new Date().toISOString();
-        // The instruction stays on the canvas as a chip under the group; the reply chains below it.
-        let ask: { text: string; cardId: string } | undefined;
-        if (text) {
-            const chip = await addCard(dir, { markdown: text, baselineMarkdown: text, prompt: true, title: 'Prompt', width: 480, height: 36, sentAt: now }, group.at(-1)!.id, 'below');
-            ask = { text, cardId: chip.id };
-            state.board = await readBoard(dir);
+        const selection = (ask ? group : cards).map(c => c.id);
+        const area = reserveArea([...latest.cards, ...activeBoardTurns(address).map(t => t.area)], bounds(latest.cards, selection));
+        const askLabel = text || (ask ? `Ask about ${group.length} ${group.length === 1 ? 'object' : 'objects'}` : scope ? 'Canvas comment' : 'Send pending changes');
+        const message = payload(latest, scope, { ...pending, cards }, area) + `\nImage directory: ${path.join(dir, 'assets')}`;
+        // Validate the exact snapshot we will send before opening or retiring a session.
+        if (retire) closeSession(retire.sessionId);
+        const { live, agent: current } = await activateSession(address, dir, latest.board, workspace.id, agent, options ?? {}, plan);
+        const id = crypto.randomUUID(), now = new Date().toISOString();
+        startBoardTurn(address, live, { id, ask: askLabel, area, selection: new Set(selection) });
+        try {
+            pushUserMessage(live, message, { images });
+        } catch (error) {
+            finishBoardTurn(address, live.id, id);
+            throw error;
         }
-        pushUserMessage(live, payload(state, scope, { ...pending, cards }, ask) + `\nImage directory: ${path.join(dir, "assets")}`, { images });
-        for (const c of cards) {
-            if (!scope || focus) {
-                c.baselineMarkdown = c.markdown;
-                delete c.baselineChart;
-                c.sentAt = now;
-                c.strokes.forEach(s => s.sentAt ??= now);
+        const nextSeen = current.seen;
+        // Card delivery markers drive the primary agent's pending changes; another agent only records what it has seen.
+        const primary = latest.board.agents[0]?.id === current.id;
+        const diff = cards.map(before => {
+            const after = structuredClone(before);
+            if (ask || !scope) nextSeen[after.id] = contentHash(after);
+            if (primary && (ask || !scope)) {
+                after.baselineMarkdown = after.markdown;
+                delete after.baselineChart;
+                after.sentAt = now;
+                after.strokes.forEach(s => s.sentAt ??= now);
             }
-            for (const t of c.comments)
-                if (!scope || focus || t.id === scope.targetId) {
+            if (primary) for (const t of after.comments)
+                if (!scope || isFocus(scope) || t.id === scope.targetId) {
                     t.sentAt ??= now;
                     t.replies.forEach(r => r.sentAt ??= now);
                 }
-            await saveCard(dir, c);
+            // Dispatch timestamps are bookkeeping, so keep the producing turn undoable.
+            const entry = latest.board.journal?.find(j => j.id === before.turn)?.cards.find(c => c.id === before.id);
+            if (entry?.after && contentHash(entry.after) === contentHash(before) &&
+                ['x', 'y', 'below', 'width', 'height', 'z'].every(key => entry.after?.[key as keyof Card] === before[key as keyof Card])) entry.after = after;
+            return { id: before.id, before, after };
+        });
+        latest.board.lastSend = now;
+        if (!scope) {
+            for (const key of latest.board.tombstones) delete nextSeen[key];
+            latest.board.tombstones = [];
         }
-        state.board.lastSend = now;
-        if (!scope)
-            state.board.tombstones = [];
-        await saveBoard(dir, state.board);
-        return { sessionId: live.id, sent: true, held: held.length };
+        const saved = await commitChanges(dir, latest, { cards: diff, edges: [] });
+        const { board } = boardSnapshot(saved);
+        emitBoardEvent(address, { type: 'card', cards: saved.cards, board: {
+            rev: board.rev, agents: board.agents, lastSend: board.lastSend, workspaceId: board.workspaceId, tombstones: board.tombstones,
+        }, bookkeeping: true });
+        return { sessionId: live.id, sent: true, held: held.length, queued: 0 };
+    });
+}
+
+function drainQueue(address: BoardAddress, dir: string) {
+    const key = boardKey(address);
+    return withFileLock(`board-send:${dir}`, async () => {
+        const jobs = queues.get(key);
+        if (!jobs?.length) return;
+        for (let index = 0; index < jobs.length;) {
+            try {
+                const result = await sendNow(address, dir, jobs[index]);
+                if (result.wait) { index++; continue; }
+                if (!result.sent) emitBoardEvent(address, { type: 'notice', message: 'The queued ask has no remaining objects.' });
+                if (result.held) emitBoardEvent(address, { type: 'notice', message: `${result.held} more visual cards are pending.` });
+            } catch (error) {
+                emitBoardEvent(address, { type: 'notice', message: error instanceof Error ? error.message : String(error), error: true });
+            }
+            jobs.splice(index, 1);
+            setBoardQueue(address, jobs.length);
+        }
+        if (!jobs.length) queues.delete(key);
+    });
+}
+
+export async function sendBoard(projectId: string, scope?: Scope, boardId = 'main', options?: AskAgent) {
+    const { dir } = await boardFor(projectId, boardId), address = { projectId, boardId }, key = boardKey(address);
+    const job = { scope, options: isFocus(scope) ? options : undefined };
+    return withFileLock(`board-send:${dir}`, async () => {
+        const result = await sendNow(address, dir, job);
+        if (!result.wait) return result;
+        const jobs = queues.get(key) ?? [];
+        if (jobs.length >= 20) throw new HttpError(409, 'The canvas ask queue is full');
+        jobs.push(job);
+        queues.set(key, jobs);
+        setBoardQueue(address, jobs.length);
+        return { ...result, queued: jobs.length };
     });
 }

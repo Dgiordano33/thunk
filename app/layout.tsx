@@ -7,6 +7,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Providers } from "@/components/providers";
 import { DevTools } from "@/components/dev-tools";
 import "./globals.css";
+import "./board.css";
 import { themeScript } from "@/lib/theme";
 import { lookClass } from "@/lib/look";
 import { getLook } from "@/lib/look.server";

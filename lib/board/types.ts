@@ -1,5 +1,19 @@
 import type { JSONContent } from '@tiptap/core';
 import type { ChartAnchor, ChartSpec } from './chart';
+import type { AgentProvider } from '@/lib/agent/types';
+import type { PendingRequest } from '@/lib/store/session-store';
+import type { Rect } from './focus';
+
+export const BOARD_COLORS = ['yellow', 'blue', 'green', 'pink', 'violet', 'orange', 'gray'] as const;
+export const BOARD_SHAPES = ['rect', 'ellipse', 'diamond', 'pill'] as const;
+export type BoardColor = typeof BOARD_COLORS[number];
+export type BoardShape = typeof BOARD_SHAPES[number];
+export type Actor = {
+    sessionId: string;
+    name: string;
+    role: 'canvas' | 'chief' | 'worker' | 'scout' | 'chat';
+    provider: AgentProvider;
+};
 export type Reply = {
     id: string;
     body: string;
@@ -23,17 +37,25 @@ export type Stroke = {
         y: number;
     }[];
     sentAt: string | null;
+    color?: BoardColor;
 };
 export type Card = {
     id: string;
     rev: number;
-    kind: 'doc' | 'image' | 'drawing' | 'chart';
+    kind: 'doc' | 'image' | 'drawing' | 'chart' | 'sticky' | 'shape' | 'section';
     title: string;
     x: number;
     y: number;
     width: number;
     height: number;
     author: 'user' | 'agent';
+    by?: Actor;
+    turn?: string;
+    color?: BoardColor;
+    shape?: BoardShape;
+    z?: number;
+    /** Open text fits its content until its width is set by hand. */
+    fixedWidth?: boolean;
     markdown: string;
     baselineMarkdown: string;
     contentJson?: JSONContent;
@@ -66,6 +88,23 @@ export type Card = {
 /** What a canvas's agent is doing: working, waiting on you, or neither. */
 export type CanvasStatus = 'idle' | 'running' | 'waiting';
 export type CanvasSession = { id: string; name: string; status: CanvasStatus };
+export type Edge = { id: string; source: string; target: string; label?: string; by?: Actor };
+export type CanvasAgent = {
+    id: string;
+    sessionId: string;
+    sdkSessionId: string | null;
+    model?: string;
+    seen: Record<string, string>;
+};
+export type TurnSummary = {
+    id: string;
+    actor: Actor;
+    added: number;
+    moved: number;
+    edited: number;
+    connected: number;
+    undone?: boolean;
+};
 export type Board = {
     workspaceId?: string;
     workspaceReady?: boolean;
@@ -79,15 +118,10 @@ export type Board = {
         y: number;
         zoom: number;
     };
-    edges: {
-        source: string;
-        target: string;
-    }[];
+    edges: Edge[];
     tombstones: string[];
-    agent: {
-        sessionId: string;
-        sdkSessionId: string | null;
-    } | null;
+    agents: CanvasAgent[];
+    turns?: TurnSummary[];
     lastSend: string | null;
 };
 export type Snapshot = {
@@ -97,3 +131,30 @@ export type Snapshot = {
 export type BoardOp = {
     card: Card;
 };
+
+export type PresenceTarget = { cardIds?: string[]; rect?: Rect };
+export type Presence = {
+    actor: Actor;
+    agentId?: string;
+    model?: string;
+    href?: string;
+    /** The actor's color on this board, assigned in order of arrival. */
+    color: number;
+    state: 'working' | 'waiting' | 'done' | 'idle';
+    doing?: string;
+    step: number;
+    target?: PresenceTarget;
+    requests: PendingRequest[];
+    turn?: { id: string; ask: string; area: Rect };
+};
+
+export type BoardEvent =
+    | { type: 'ready'; presence: Presence[]; queued: number }
+    | { type: 'presence'; presence: Presence }
+    | { type: 'left'; sessionId: string }
+    | { type: 'card'; cards: Card[]; deleted?: string[]; board?: Partial<Board> & { rev: number }; actor?: Actor; ghost?: Rect; bookkeeping?: true; previous?: { cards: Card[]; edges: Edge[] } }
+    | { type: 'queue'; queued: number }
+    | { type: 'notice'; message: string; error?: boolean };
+
+/** Longest card text the routes accept. Agent writes are held to it too, so user deletes, undo and copies accept their cards. */
+export const MAX_CARD_TEXT = 100000;
