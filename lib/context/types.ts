@@ -92,6 +92,7 @@ export const REASONS = {
   notInjected: "Not marked to inject; only listed",
   notPinned: "Not pinned; only listed",
   notListed: (limit: number) => `Not listed; only the newest ${limit} are`,
+  notListedFirst: (limit: number) => `Not listed; only the first ${limit} are`,
   autoMemory: "Loaded by Claude's auto-memory (first 200 lines)",
   readOnDemand: "Not injected; the agent is told to read it",
   removed: "Removed by you",
