@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/client/api";
-import { useSession } from "@/lib/store/session-store";
+import { useSession, type PendingRequest } from "@/lib/store/session-store";
 import { cn } from "@/lib/utils";
 
 const OTHER = "__other__";
@@ -13,11 +13,16 @@ const OTHER = "__other__";
 export function AskQuestionForm({ requestId }: { requestId: string }) {
   const req = useSession((s) => s.requests[requestId]);
   const sessionId = useSession((s) => s.sessionId!);
+  if (req?.kind !== "question") return null;
+  return <QuestionRequest key={req.id} req={req} sessionId={sessionId}/>;
+}
+
+export function QuestionRequest({ req, sessionId }: { req: Extract<PendingRequest, { kind: "question" }>; sessionId: string }) {
+  const requestId = req.id;
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!req || req.kind !== "question") return null;
 
   if (req.status !== "pending") {
     return (

@@ -1,315 +1,562 @@
 'use client';
-import { flattenChart, flattenDrawing, flattenImage } from "@/lib/board/flatten.client";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { PencilIcon, PlusIcon, TypeIcon } from 'lucide-react';
-import { CanvasNameDialog, NewCanvasDialog } from './canvas-name-dialog';
-import { ModelSelect } from '@/components/chat/model-select';
-import { useModels } from '@/lib/client/use-models';
-import { providerOf } from '@/lib/agent/types';
-import { CANVAS_STATUS_LABEL } from '@/lib/board/status';
-import { cn } from '@/lib/utils';
-import { NeedsYouTray } from './needs-you-tray';
-import { itemLabel, type CardAction } from './board-item';
+import { EllipsisIcon, LayoutDashboardIcon, PlusIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { canvasPath, newChatPath, projectSectionPath } from '@/lib/routes';
-import { BoardButton, BoardSegmented, BoardToolbar, BoardToolbarButton, Hint } from './board-ui';
-import { BoardSurface, useFocusIds, useOutline, type Tool } from './board-surface';
-import { useBoardPrimitive, useView, type BoardHandle } from './use-board-primitive';
-import { boardBase, boardRequest, flushAll, mountBoard, useBoard } from '@/lib/store/board-store';
+import { api } from '@/lib/client/api';
+import { useModels } from '@/lib/client/use-models';
 import { useBoardPersistence } from '@/lib/client/use-board-persistence';
-import { useSession } from '@/lib/store/session-store';
-import { connectSession } from '@/lib/client/sse';
-import { getEditor } from '@/lib/editor/registry';
+import { agentName } from '@/lib/board/actors';
+import { flattenChart, flattenDrawing, flattenImage } from '@/lib/board/flatten.client';
+import { bounds, connectedIds, sidesOf } from '@/lib/board/focus';
+import { historyDiff, landedChanges, type BoardContent, type BoardDiff } from '@/lib/board/history';
+import { boxesOf, emptyPress, moveGroup, movePatches, positionsOf, resizePatch, sectionContents, selectable, selectionContents, type Point } from '@/lib/board/interaction';
+import { attachments, isFocus, isVisual, pendingOf, visualKey, type AskAgent, type Scope } from '@/lib/board/pending';
 import { extendDrawing } from '@/lib/board/drawing';
-import { focusIds as focusIdsOf } from '@/lib/board/focus';
-import { OUTLINE, boxesOf, lassoFocus, movePatches, outlineFocus, positionsOf, stackGroup, widthPatch } from '@/lib/board/interaction';
-import { MAX_IMAGES, attachments, isFocus, pendingOf, visualKey, type Scope } from '@/lib/board/pending';
-import type { CanvasSession, Card, Snapshot } from '@/lib/board/types';
+import type { Board, BoardEvent, CanvasSession, Card, Snapshot } from '@/lib/board/types';
+import type { Port } from '@/lib/board/connector';
+import { canvasPath, newChatPath, projectSectionPath } from '@/lib/routes';
+import { boardBase, boardContent, boardRequest, flushAll, mountBoard, useBoard } from '@/lib/store/board-store';
+import { useBoardPresence } from '@/lib/store/board-presence';
+import { ModelSelect } from '@/components/chat/model-select';
+import { NewCanvasDialog } from './canvas-name-dialog';
+import { itemLabel, type CardAction, type ItemActions } from './board-item';
+import { BoardButton, BoardPopover } from './board-ui';
+import { BoardDock, BoardUndo, BoardZoom, type ToolSettings } from './board-dock';
+import { BoardAsk } from './board-ask';
+import { BoardRoster } from './board-roster';
+import { BoardSurface } from './board-surface';
+import { BoardInlineInput, useBoardHistory, useBoardPart, useBoardPrimitive } from './use-board-primitive';
+import type { Tool } from './board-primitive';
 
-/** A stroke that starts this close (world px) to an existing drawing extends it instead of starting a new one. */
-const DRAWING_REACH = 48;
-/** New text blocks wrap at this width. */
-const TEXT_WIDTH = 900;
-
-const fail = (e: unknown) => useBoard.setState({ error: e instanceof Error ? e.message : String(e) });
-
-/** Shows a card another session saved, at its current revision; one since deleted or never saved stays hidden. */
-function pullCard(base: string, id: string) {
-    void boardRequest(base).then((s: Snapshot) => {
-        useBoard.setState({ board: s.board });
-        const saved = s.cards.find(c => c.id === id);
-        if (saved) useBoard.getState().merge(saved);
-    }).catch(fail);
+const DRAWING_REACH = 48, CANVAS_TITLE = '@title';
+const CLIPBOARD_TYPE = 'application/x-thunk-canvas';
+const CLIPBOARD_WEB = `web ${CLIPBOARD_TYPE}`;
+type Copy = BoardContent & { from: { projectId: string; boardId: string } };
+type Mutation = { cards: Card[]; deleted?: string[]; board?: Board };
+let copied: { content: Copy; text: string } | undefined;
+function saveClipboard(content: Copy) {
+    return copied = { content, text: content.cards.map(c => c.markdown || itemLabel(c)).join('\n\n') };
 }
 
-/** Focus the editor for a just-created card once it has mounted. */
-function focusEditor(id: string, tries = 60) {
-    const editor = getEditor(id);
-    if (editor) return void editor.commands.focus('end');
-    if (tries > 0) requestAnimationFrame(() => focusEditor(id, tries - 1));
-}
+const fail = (error: unknown) => toast.error('Canvas', { description: error instanceof Error ? error.message : String(error) });
+const makeDoc = (at: Point, markdown = ''): Card => ({
+    id: crypto.randomUUID(), rev: 0, author: 'user', kind: 'doc', title: 'Untitled',
+    x: Math.round(at.x - 4), y: Math.round(at.y - 15), width: 48, height: 34, fixedWidth: false,
+    markdown, baselineMarkdown: '', comments: [], strokes: [], sentAt: null,
+});
 
 export function BoardView({ projectId, slug, initial, boardId, sessions, model: initialModel, focusCard, chatWorkspace }: {
-    projectId: string;
-    /** Slug of the project's main workspace, where "Start session from card" opens a chat. */
-    /** The canvas workspace's slug, where chats from a card start; a project chat until it exists. */
-    chatWorkspace?: string;
-    boardId: string;
-    sessions: CanvasSession[];
-    slug: string;
-    /** The model the board's agent runs: the board's pick, else the app default. */
-    model: string;
-    /** A card to centre and focus on open, from `?card=`. */
-    focusCard?: string;
-    initial: Snapshot;
+    projectId: string; chatWorkspace?: string; boardId: string; sessions: CanvasSession[]; slug: string;
+    model: string; focusCard?: string; initial: Snapshot;
 }) {
-    const router = useRouter();
-    const cards = useBoard(s => s.cards), board = useBoard(s => s.board), error = useBoard(s => s.error);
-    const base = boardBase(projectId, boardId);
-    const current = sessions.find(s => s.id === boardId);
-    const [creating, setCreating] = useState(false), [renaming, setRenaming] = useState(false);
-    const [title, setTitle] = useState(current?.name ?? 'Canvas');
-    const models = useModels(), [model, setModel] = useState(initialModel);
-    // Leaving for another page keeps this board's tail of unsaved edits, even once the next board has loaded.
-    useEffect(() => mountBoard(projectId, boardId), [projectId, boardId]);
-    const rename = async (next: string) => {
-        await boardRequest(base, 'PATCH', { name: next });
-        setTitle(next);
-        router.refresh();
-    };
-    const pickModel = (next: string) => {
-        const before = model;
-        setModel(next);
-        void boardRequest(base, 'PATCH', { model: next }).then(() => {
-            if (providerOf(next) !== providerOf(before)) setActivity(`The next send starts a new ${providerOf(next) === 'codex' ? 'Codex' : 'Claude'} conversation; this canvas's content stays.`);
-        }).catch(e => { setModel(before); fail(e); });
-    };
-    const space = useRef(false), imageInput = useRef<HTMLInputElement>(null);
-    const focusIds = useFocusIds(), outline = useOutline(focusIds);
-    const positions = useMemo(() => positionsOf(cards), [cards]), boxes = useMemo(() => boxesOf(cards, outline), [cards, outline]);
-    const handle = useBoardPrimitive(initial.board.viewport, base, fail, {
-        panning: () => space.current,
-        positions,
-        // One store write per gesture: every card that moved, with the one dragged unstacked.
-        onPositionsChange: (next, { active }) => useBoard.getState().editMany(movePatches(useBoard.getState().cards, next, active)),
-        group: key => stackGroup(useBoard.getState().cards, key),
-        label: key => { if (key === OUTLINE) return 'Focus outline'; const c = useBoard.getState().cards.find(x => x.id === key); return c ? itemLabel(c) : 'Item'; },
-        boxes,
-        // A card's edge sets its width; the outline's handles redefine the focus as what sits inside.
-        onBoxesChange: (next, { active }) => {
-            const box = active && next[active], { cards, focus, edit, setFocus } = useBoard.getState();
-            if (!box) return;
-            if (active === OUTLINE) setFocus(outlineFocus(cards, focus, box));
-            else edit(active, widthPatch(box.width));
-        },
-        selected: focusIds,
-        onSelectedChange: keys => { const { cards, focus, setFocus } = useBoard.getState(); setFocus(lassoFocus(focus, keys, focusIdsOf(cards, focus))); },
-    });
-    const [sessionId, setSessionId] = useState(initial.board.agent?.sessionId), [activity, setActivity] = useState(''), [busy, setBusy] = useState(false), [deferred, setDeferred] = useState(false);
-    // A link to one card (`?card=`) centres it and makes it the focus, once the surface has laid out.
-    const focused0 = useRef(false);
-    useEffect(() => {
-        if (!focusCard || focused0.current) return;
-        const c = initial.cards.find(x => x.id === focusCard);
-        if (!c) return void setActivity('That card is no longer on this canvas.');
-        focused0.current = true;
-        requestAnimationFrame(() => {
-            handle.api.viewport.fit({ left: c.x, top: c.y, right: c.x + c.width, bottom: c.y + c.height }, { padding: 96, maxZoom: 1 }, { reason: 'imperative' });
-            useBoard.getState().anchor(c.id);
-            document.querySelector<HTMLElement>(`[data-card][data-id="${CSS.escape(c.id)}"]`)?.focus({ preventScroll: true });
-        });
-    }, [focusCard, initial.cards, handle]);
+    const router = useRouter(), base = boardBase(projectId, boardId);
+    const cards = useBoard(s => s.cards), board = useBoard(s => s.board);
+    const selected = useBoard(s => s.selected), editing = useBoard(s => s.editing);
+    const [creating, setCreating] = useState(false), [model, setModel] = useState(initialModel);
+    const [title, setTitle] = useState(sessions.find(s => s.id === boardId)?.name ?? 'Canvas');
     const [tool, setTool] = useState<Tool>('write');
-    const deferredRef = useRef(false), sendRef = useRef<(scope?: Scope) => Promise<void>>(async () => { });
-    useEffect(() => { useBoard.getState().init(initial); }, [initial]);
+    const [settings, setSettings] = useState<ToolSettings>({ shape: 'rect', stickySize: 144 });
+    const [commenting, setCommenting] = useState<{ id: string }>();
+    const [ask, setAsk] = useState({ open: false, agent: false, key: 0 });
+    const [following, follow] = useState<string | null>(null);
+    const [dismissed, setDismissed] = useState(new Set<string>()), [animated, setAnimated] = useState(new Set<string>());
+    const imageInput = useRef<HTMLInputElement>(null), imagePoint = useRef<Point>(undefined);
+    const space = useRef(false), frame = useRef<HTMLDivElement>(null);
+    const models = useModels();
+    const mounted = useRef(false), initialized = useRef(false), initialState = useRef(initial);
+    const animation = useRef<ReturnType<typeof setTimeout>>(undefined);
+    useLayoutEffect(() => {
+        const dispose = mountBoard(projectId, boardId);
+        mounted.current = true;
+        if (!initialized.current) { initialized.current = true; useBoard.getState().init(base, initialState.current); }
+        return () => { mounted.current = false; clearTimeout(animation.current); dispose(); };
+    }, [base, projectId, boardId]);
     useBoardPersistence(projectId, boardId);
-    const reload = async () => { await flushAll(projectId, boardId); const state: Snapshot = await boardRequest(base); for (const c of state.cards)
-        useBoard.getState().merge(c); useBoard.setState({ board: state.board }); };
-    const send = async (scope?: Scope) => {
-        if (busy && !scope) {
-            deferredRef.current = true;
-            setDeferred(true);
-            return;
-        }
-        try {
-            await flushAll(projectId, boardId);
-            const state = useBoard.getState();
-            const { attach } = attachments(pendingOf(state.board!, state.cards, scope).cards, scope);
-            if (attach.length > MAX_IMAGES)
-                throw new Error(`The focus has ${attach.length} new images or drawings; send at most ${MAX_IMAGES} at once.`);
-            for (const c of attach) {
-                const form = new FormData();
-                form.append('file', c.kind === 'drawing' ? await flattenDrawing(c) : c.kind === 'chart' ? await flattenChart(c) : await flattenImage(c, `${base}/cards/${c.id}/file`), 'annotated.png');
-                form.append('key', visualKey(c));
-                await boardRequest(`${base}/cards/${c.id}/annotated`, 'PUT', form);
-            }
-            const result: { sessionId: string; sent: boolean; held: number } = await boardRequest(`${base}/send`, 'POST', { scope });
-            setSessionId(result.sessionId);
-            if (result.sent)
-                setBusy(true);
-            setActivity(!result.sent ? (isFocus(scope) ? 'Nothing new in the focus. Press ⌘↵ and type a question about it.' : 'Nothing to send.') : result.held ? `${result.held} more ${result.held === 1 ? 'image waits' : 'images wait'} for the next send (${MAX_IMAGES} per turn).` : '');
-            await reload();
-        }
-        catch (e) {
-            fail(e);
-        }
-    };
-    useEffect(() => { sendRef.current = send; });
-    // Workers, scouts and chats can write to this canvas too; their cards arrive here rather than on the agent's stream.
-    useEffect(() => {
-        const events = new EventSource(`/api/projects/${projectId}/board/events?board=${encodeURIComponent(boardId)}`);
-        events.onmessage = m => { try {
-            pullCard(base, (JSON.parse(m.data) as { cardId: string }).cardId);
-        }
-        catch { /* malformed event */ } };
-        return () => events.close();
-    }, [projectId, boardId, base]);
-    useEffect(() => {
-        if (!sessionId)
-            return;
-        let cancelled = false, connection: ReturnType<typeof connectSession> | undefined;
-        void boardRequest(`/api/sessions/${sessionId}`).then(({ session }) => {
-            if (cancelled)
-                return;
-            useSession.getState().hydrate({ meta: session, events: [], documents: [] });
-            connection = connectSession(sessionId, { getLastSeq: () => useSession.getState().lastSeq, onState: s => { if (s === 'not_live')
-                    setBusy(false); }, onEvent: e => {
-                    useSession.getState().applyEvent(e);
-                    // The session replays every past op on connect, including cards since deleted or never saved.
-                    if (e.type === 'board_op')
-                        pullCard(base, e.op.card.id);
-                    if (e.type === 'turn_complete')
-                        setActivity(e.markdown);
-                    if (e.type === 'error')
-                        fail(e.message);
-                    if (e.type === 'status') {
-                        const running = ['running', 'awaiting', 'starting'].includes(e.state);
-                        setBusy(running);
-                        if (!running && deferredRef.current) {
-                            deferredRef.current = false;
-                            setDeferred(false);
-                            setTimeout(() => void sendRef.current(), 0);
-                        }
-                    }
-                } });
-        }).catch(() => setBusy(false));
-        return () => { cancelled = true; connection?.close(); };
-    }, [sessionId, base]);
 
-    const create = async (body: Record<string, unknown>) => { const { card } = await boardRequest(`${base}/cards`, 'POST', body); useBoard.getState().merge(card); return card as Card; };
-    // A new block lives only in this tab until it gets content, so clicking around never touches the server.
-    const createDoc = (p: { x: number; y: number }) => {
-        const card: Card = { id: crypto.randomUUID(), rev: 0, kind: 'doc', title: 'Untitled', x: Math.round(p.x), y: Math.round(p.y - 14), width: TEXT_WIDTH, height: 28, author: 'user', markdown: '', baselineMarkdown: '', comments: [], strokes: [], sentAt: null };
-        useBoard.getState().draft(card);
-        useBoard.getState().anchor(card.id);
-        useBoard.setState({ quiet: card.id });
-        focusEditor(card.id);
+    const flush = () => flushAll(projectId, boardId);
+    const install = (result: Mutation) => {
+        if (mounted.current && useBoard.getState().key === base) useBoard.getState().install(result);
     };
-    const draw = (points: { x: number; y: number }[]) => {
-        const start = points[0], near = useBoard.getState().cards.find(c => c.kind === 'drawing' && start.x >= c.x - DRAWING_REACH && start.x <= c.x + c.width + DRAWING_REACH && start.y >= c.y - DRAWING_REACH && start.y <= c.y + c.height + DRAWING_REACH);
-        if (near) {
-            useBoard.getState().edit(near.id, extendDrawing(near, points));
-            useBoard.getState().anchor(near.id);
+    const applyHistory = async (diff: BoardDiff) => {
+        await flush();
+        install(await boardRequest<Mutation>(`${base}/history`, 'POST', diff));
+    };
+    const history = useBoardHistory({ cards: initial.cards, edges: initial.board.edges }, applyHistory, fail);
+    const record = () => { if (mounted.current && useBoard.getState().key === base) history.record(); };
+    const absorb = (result: { cards: Card[]; deleted?: string[]; board?: Partial<Board> & { rev: number } }, includeMissing: boolean) => {
+        if (mounted.current && useBoard.getState().key === base)
+            history.external(useBoard.getState().install(result, true), includeMissing);
+    };
+    const reload = async () => {
+        const before = useBoard.getState(), result = await boardRequest<Snapshot>(base), current = useBoard.getState();
+        if (current.key !== base || result.board.rev < (current.board?.rev ?? 0)) return;
+        const ids = new Set(result.cards.map(c => c.id));
+        absorb({ ...result, deleted: Object.values(before.saved).filter(c => !ids.has(c.id) && current.saved[c.id] === c).map(c => c.id) }, true);
+    };
+
+    const accept = (event: Extract<BoardEvent, { type: 'card' }>) => {
+        const old = useBoard.getState().saved;
+        const moved = event.actor && event.cards.filter(c => old[c.id] && (old[c.id].x !== c.x || old[c.id].y !== c.y)).map(c => c.id);
+        if (moved?.length) {
+            clearTimeout(animation.current);
+            setAnimated(ids => new Set([...ids, ...moved]));
+            animation.current = setTimeout(() => setAnimated(new Set()), 560);
+        }
+        if (event.previous && useBoard.getState().key === base && mounted.current) {
+            useBoard.getState().install(event, true);
+            const current = useBoard.getState();
+            history.external(landedChanges(event.previous, { cards: event.cards, edges: event.board?.edges ?? [] },
+                { cards: Object.values(current.saved), edges: current.board?.edges ?? [] }));
+        } else absorb(event, !event.bookkeeping);
+        return !!moved?.length;
+    };
+    const presence = useBoardPresence(projectId, boardId, {
+        onWrite: accept,
+        onReconnect: () => { void reload().catch(fail); },
+        onNotice: (message, error) => error ? toast.error('Canvas agent', { description: message }) : toast(message),
+    });
+    const currentAgents = board?.agents ?? initial.board.agents;
+    const agents = currentAgents.map((agent, i) => ({
+        ...agent, name: agentName(currentAgents, i, model),
+        state: presence.members[agent.sessionId]?.state ?? 'idle' as const,
+    }));
+    const turns = board?.turns ?? [];
+    const members = Object.values(presence.members);
+    const selection = useMemo(() => selectionContents(cards, selected), [cards, selected]);
+    const box = bounds(cards, selection);
+    const sectionCounts = useMemo(() => new Map(cards.filter(c => c.kind === 'section').map(c => [c.id, sectionContents(cards, c).length])), [cards]);
+    const subjectCard = selected.length === 1 ? cards.find(c => c.id === selected[0]) : undefined;
+    const subject = subjectCard ? itemLabel(subjectCard) : selection.length ? `${selection.length} objects` : 'pending changes';
+    const positions = useMemo(() => positionsOf(cards), [cards]);
+    const boxes = useMemo(() => boxesOf(cards), [cards]);
+
+    const scopeCards = (card?: Card) => {
+        const s = useBoard.getState();
+        const ids = card && !s.selected.includes(card.id) ? [card.id] : s.selected;
+        return selectionContents(s.cards, ids);
+    };
+    const selectionContent = (ids: string[]): Copy => {
+        const all = boardContent(), keys = new Set(ids);
+        return {
+            cards: all.cards.filter(c => keys.has(c.id) && selectable(c)),
+            edges: all.edges.filter(e => keys.has(e.source) && keys.has(e.target)), from: { projectId, boardId },
+        };
+    };
+    const remember = (ids: string[]) => {
+        const content = selectionContent(ids);
+        if (!content.cards.length) return;
+        return saveClipboard(content);
+    };
+    const copyNative = (data: DataTransfer) => {
+        const payload = remember(scopeCards());
+        if (!payload) return false;
+        data.setData(CLIPBOARD_TYPE, JSON.stringify(payload.content));
+        data.setData('text/plain', payload.text);
+        return true;
+    };
+    const copyMenu = (card: Card) => {
+        const payload = remember(scopeCards(card));
+        if (!payload) return;
+        const write = navigator.clipboard;
+        if (!write) return;
+        const plain = () => write.writeText(payload.text);
+        if (typeof ClipboardItem !== 'undefined' && ClipboardItem.supports?.(CLIPBOARD_WEB)) {
+            void write.write([new ClipboardItem({
+                [CLIPBOARD_WEB]: new Blob([JSON.stringify(payload.content)], { type: CLIPBOARD_TYPE }),
+                'text/plain': new Blob([payload.text], { type: 'text/plain' }),
+            })]).catch(plain).catch(fail);
+        } else void plain().catch(fail);
+    };
+    const pasteContent = async (content: Copy, dx: number, dy: number) => {
+        const res = await boardRequest<Mutation>(`${base}/copies`, 'POST', { ...content, dx, dy });
+        if (!mounted.current) return;
+        install(res); useBoard.getState().select(res.cards.map(c => c.id)); record();
+    };
+    const duplicate = (ids: string[], dx = 32, dy = 32) => {
+        const content = selectionContent(ids);
+        if (content.cards.length) void pasteContent(content, dx, dy).catch(fail);
+    };
+    const createDoc = (at: Point, markdown = '', write = true) => {
+        const card = makeDoc(at, markdown);
+        useBoard.getState().draft(card);
+        useBoard.getState().select([card.id]);
+        if (markdown) useBoard.getState().edit(card.id, { markdown });
+        if (write) useBoard.setState({ editing: { id: card.id } });
+        else if (markdown) record();
+        return card;
+    };
+    /** A comment started on empty canvas makes a blank card; drop it if no comment was left. */
+    const dropEmptyDraft = (id: string) => {
+        const s = useBoard.getState(), card = s.cards.find(c => c.id === id);
+        if (card && s.drafts[id] && !card.markdown.trim() && !card.comments.length) s.discard(id);
+    };
+    const endEdit = (card: Card) => {
+        const s = useBoard.getState();
+        if (s.editing?.id !== card.id) return;
+        useBoard.setState({ editing: null });
+        if (s.drafts[card.id] && !card.markdown.trim() && !card.comments.length) s.discard(card.id);
+        record();
+    };
+
+    const handle = useBoardPrimitive(initial.board.viewport, base, fail, {
+        panning: () => space.current, tool: () => tool, positions, boxes, selected,
+        selectable: id => !useBoard.getState().cards.find(c => c.id === id)?.prompt,
+        label: id => { const card = useBoard.getState().cards.find(c => c.id === id); return card && itemLabel(card) || 'Object'; },
+        group: id => { const s = useBoard.getState(); return moveGroup(s.cards, s.selected, id); },
+        onSelectedChange: ids => {
+            const s = useBoard.getState();
+            if (s.editing && !ids.includes(s.editing.id)) endEdit(s.cards.find(c => c.id === s.editing?.id)!);
+            s.select(ids);
+        },
+        onPositionsChange: (next, { active, duplicate: copy }) => {
+            const s = useBoard.getState(), card = s.cards.find(c => c.id === active), at = next[active];
+            if (copy && card && at) { duplicate(Object.keys(next), at.x - card.x, at.y - card.y); return; }
+            s.editMany(movePatches(s.cards, next)); record();
+        },
+        aspect: id => { const c = cards.find(c => c.id === id); return c?.kind === 'image' ? c.width / c.height : undefined; },
+        onBoxesChange: (id, box) => {
+            const s = useBoard.getState(), card = s.cards.find(c => c.id === id);
+            if (!card) return;
+            s.edit(id, resizePatch(card, box)); record();
+        },
+        onTap: (at, event, id) => tap(at, event, id),
+        onEdit: id => startEdit(id),
+        onConnect: (source, target) => void editWire('POST', undefined, { source, target }),
+        readText: id => {
+            const s = useBoard.getState();
+            if (id === CANVAS_TITLE) return title;
+            if (id.startsWith('edge:')) return s.board?.edges.find(e => e.id === id.slice(5))?.label ?? '';
+            const c = s.cards.find(c => c.id === id);
+            return c?.markdown || (c?.kind === 'section' ? c.title : '');
+        },
+        onRename: (id, value) => {
+            const name = value.trim();
+            if (id === CANVAS_TITLE) {
+                if (!name) return false;
+                void boardRequest(base, 'PATCH', { name }).then(() => { setTitle(name); router.refresh(); }).catch(fail);
+            } else if (id.startsWith('edge:')) void editWire('PATCH', id.slice(5), { label: name });
+            else {
+                const state = useBoard.getState(), card = state.cards.find(c => c.id === id);
+                if (!card || (card.kind === 'section' && !name)) return false;
+                state.edit(id, { markdown: value, ...(card.kind === 'section' ? { title: name } : {}) });
+                record();
+            }
+            return true;
+        },
+    });
+    const inline = useBoardPart(handle, s => s.editing);
+    const focusCanvas = () => frame.current?.querySelector<HTMLElement>('[data-board-surface]')?.focus({ preventScroll: true });
+    const focusObject = (id: string) => frame.current?.querySelector<HTMLElement>(`[data-card][data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    useEffect(() => {
+        if (!focusCard) return;
+        const c = initialState.current.cards.find(c => c.id === focusCard);
+        if (!c) { toast('That card is no longer on this canvas'); return; }
+        const tick = requestAnimationFrame(() => {
+            handle.api.viewport.fit(sidesOf(c), { padding: 100, maxZoom: 1 });
+            if (!c.prompt) useBoard.getState().select([c.id]);
+            frame.current?.querySelector<HTMLElement>(`[data-card][data-id="${CSS.escape(c.id)}"]`)?.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(tick);
+    }, [focusCard, handle]);
+
+    const center = () => {
+        const v = handle.api.viewport.visible();
+        return { x: (v.left + v.right) / 2, y: (v.top + v.bottom) / 2 };
+    };
+    const choose = (next: Tool) => {
+        const s = useBoard.getState();
+        if (s.editing) endEdit(s.cards.find(c => c.id === s.editing?.id)!);
+        setTool(next);
+        setAsk(a => ({ ...a, open: false }));
+        if (next !== 'connector') handle.api.connect.cancel();
+        focusCanvas();
+    };
+    const startEdit = (id: string, event?: PointerEvent) => {
+        const s = useBoard.getState(), card = s.cards.find(c => c.id === id);
+        if (!card || card.prompt) return;
+        if (card.kind === 'doc') {
+            if (s.editing?.id === id) return;
+            if (s.editing) endEdit(s.cards.find(c => c.id === s.editing?.id)!);
+            s.select([id]);
+            useBoard.setState({ editing: { id, at: event && { x: event.clientX, y: event.clientY } } });
+        } else if (['sticky', 'shape', 'section'].includes(card.kind)) handle.api.inline.start(id);
+    };
+    const create = async (body: Record<string, unknown>) => {
+        const { card } = await boardRequest<{ card: Card }>(`${base}/cards`, 'POST', body);
+        if (!mounted.current) return card;
+        install({ cards: [card] }); useBoard.getState().select([card.id]); record();
+        return card;
+    };
+    const tap = (at: Point, event: PointerEvent, id?: string) => {
+        const s = useBoard.getState();
+        setAsk(a => ({ ...a, open: false }));
+        if (tool === 'hand' || tool === 'draw') return;
+        if (tool === 'connector') {
+            if (!id) { handle.api.connect.cancel(); s.select([]); }
+            else s.select([id]);
             return;
         }
-        void create({ kind: 'drawing', title: 'Drawing', ...extendDrawing({ x: 0, y: 0, width: 0, height: 0, strokes: [] }, points) }).then(card => useBoard.getState().anchor(card.id)).catch(fail);
-    };
-    const upload = async (files: FileList | File[], at: { x: number; y: number }) => { try {
-        let i = 0;
-        for (const file of Array.from(files)) {
-            if (!file.type.startsWith('image/'))
-                continue;
-            const form = new FormData();
-            form.append('file', file);
-            form.append('x', String(Math.round(at.x + i * 24)));
-            form.append('y', String(Math.round(at.y + i * 24)));
-            i++;
-            const { card } = await boardRequest(`${base}/cards`, 'POST', form);
-            useBoard.getState().merge(card);
-            useBoard.getState().anchor(card.id);
+        if (s.editing && id !== s.editing.id) endEdit(s.cards.find(c => c.id === s.editing?.id)!);
+        if (commenting && id !== commenting.id) dropEmptyDraft(commenting.id);
+        if (tool !== 'write') {
+            setTool('write');
+            if (tool === 'text') { createDoc(at); return; }
+            if (tool === 'comment') {
+                const target = id ? s.cards.find(c => c.id === id && !c.prompt) : undefined;
+                const card = target ?? createDoc(at, '', false);
+                s.select([card.id]);
+                setCommenting({ id: card.id });
+                return;
+            }
+            if (tool === 'image') { imagePoint.current = at; imageInput.current?.click(); return; }
+            const body = {
+                ...at, kind: tool, color: settings.color, title: tool === 'section' ? 'Section' : tool === 'sticky' ? 'Sticky note' : 'Shape',
+                ...(tool === 'section' ? { markdown: 'Section' } : {}),
+                ...(tool === 'sticky' ? { width: settings.stickySize, height: settings.stickySize } : {}),
+                ...(tool === 'shape' ? { shape: settings.shape } : {}),
+            };
+            void create(body).then(card => { focusObject(card.id); if (tool === 'section') handle.api.inline.start(card.id); }).catch(fail);
+            return;
         }
-    }
-    catch (e) {
-        fail(e);
-    } };
-    const removing = useRef(new Set<string>());
-    const remove = (c: Card) => {
-        if (useBoard.getState().drafts[c.id]) return useBoard.getState().discard(c.id);
-        if (removing.current.has(c.id)) return;
-        removing.current.add(c.id);
-        void (async () => {
-            await flushAll(projectId, boardId);
-            const latest = useBoard.getState().cards.find(x => x.id === c.id);
-            if (!latest) return;
-            await boardRequest(`${base}/cards/${c.id}`, 'DELETE', { baseRev: latest.rev });
-            useBoard.getState().discard(c.id);
-            await reload();
-        })().catch(fail).finally(() => removing.current.delete(c.id));
+        if (id) {
+            if (s.cards.find(c => c.id === id)?.kind === 'doc') startEdit(id, event);
+            return;
+        }
+        focusCanvas();
+        if (emptyPress(s.selected.length > 0 || !!s.selectedEdge, event.shiftKey || event.metaKey || event.ctrlKey) === 'clear') s.select([]);
+        else createDoc(at);
     };
-    const revert = async (c: Card, keep: boolean) => { try {
-        await flushAll(projectId, boardId);
-        const latest = useBoard.getState().cards.find(x => x.id === c.id)!;
-        const d = await boardRequest(`${base}/cards/${c.id}/revert`, 'POST', { baseRev: latest.rev, keep });
-        useBoard.getState().merge(d.card);
-    }
-    catch (e) {
-        fail(e);
-    } };
-    // A card handed to the rest of the project carries a link back to itself on this canvas.
-    const act = async (c: Card, action: CardAction) => {
+    const draw = (points: Point[]) => {
+        if (!points.length) return;
+        const start = points[0], state = useBoard.getState();
+        const near = state.cards.find(c => c.kind === 'drawing' && start.x >= c.x - DRAWING_REACH && start.x <= c.x + c.width + DRAWING_REACH &&
+            start.y >= c.y - DRAWING_REACH && start.y <= c.y + c.height + DRAWING_REACH);
+        const ink = extendDrawing(near ?? { x: 0, y: 0, width: 0, height: 0, strokes: [] }, points, crypto.randomUUID(), settings.color);
+        if (!near) void create({ kind: 'drawing', title: 'Drawing', ...ink }).catch(fail);
+        else { state.edit(near.id, ink); state.select([near.id]); record(); }
+    };
+    const upload = async (files: FileList, at: Point) => {
         try {
-            await flushAll(projectId, boardId);
-            const project = { slug }, label = itemLabel(c);
-            const text = c.kind === 'doc' ? c.markdown.trim() : '', back = `From the canvas “${title}”: [${label}](${canvasPath(project, boardId, c.id)})`;
-            if (action === 'session') return router.push(`${newChatPath(project, chatWorkspace ? { slug: chatWorkspace } : undefined)}?${new URLSearchParams({ canvas: boardId, card: c.id })}`);
-            if (action === 'task') {
-                const { task } = await boardRequest('/api/tasks', 'POST', { projectId, title: label.slice(0, 200), body: [text.slice(0, 19000), back].filter(Boolean).join('\n\n') });
+            const ids: string[] = [];
+            for (const file of Array.from(files).filter(f => f.type.startsWith('image/'))) {
+                const form = new FormData(), offset = ids.length * 24;
+                form.append('file', file); form.append('x', String(Math.round(at.x + offset))); form.append('y', String(Math.round(at.y + offset)));
+                const { card } = await boardRequest<{ card: Card }>(`${base}/cards`, 'POST', form);
+                install({ cards: [card] }); ids.push(card.id);
+            }
+            if (ids.length && mounted.current) { useBoard.getState().select(ids); record(); focusCanvas(); }
+        } catch (error) { fail(error); }
+    };
+    const paste = (data: DataTransfer, at: Point) => {
+        const raw = data.getData(CLIPBOARD_TYPE) || data.getData(CLIPBOARD_WEB), text = data.getData('text/plain');
+        let content: Copy | undefined;
+        if (raw) {
+            try { const parsed = JSON.parse(raw); if (Array.isArray(parsed.cards) && Array.isArray(parsed.edges)) content = parsed; } catch { /* other apps' formats */ }
+        } else if (copied?.text && copied.text === text) content = copied.content;
+        if (content?.cards.length) {
+            const box = bounds(content.cards, content.cards.map(c => c.id));
+            if (box) void pasteContent(content, Math.round(at.x - box.x), Math.round(at.y - box.y)).catch(fail);
+            return true;
+        }
+        if (data.files.length) { void upload(data.files, at); return true; }
+        if (text.trim()) { createDoc(at, text.slice(0, 100000), false); return true; }
+        return false;
+    };
+    const remove = async (ids: string[]) => {
+        try {
+            const state = useBoard.getState();
+            const focused = document.activeElement?.closest('[data-card]')?.getAttribute('data-id');
+            if (ids.length && !ids.includes(focused ?? '')) focusObject(ids[0]);
+            for (const id of ids) if (state.drafts[id] && !state.dirty[id]) state.discard(id);
+            await flush();
+            const s = useBoard.getState(), edges = s.board?.edges ?? [], keys = new Set(ids);
+            const cards = Object.values(s.saved);
+            const diff = historyDiff({ cards, edges }, { cards: cards.filter(c => !keys.has(c.id)), edges: edges.filter(e => !keys.has(e.source) && !keys.has(e.target)) });
+            if (diff.cards.length || diff.edges.length) {
+                install(await boardRequest<Mutation>(`${base}/history`, 'POST', diff));
+                record();
+            }
+        } catch (error) { fail(error); }
+    };
+    async function editWire(method: 'POST' | 'PATCH' | 'DELETE', id?: string, body?: unknown) {
+        try {
+            await flush();
+            const result = await boardRequest<{ edge: Board['edges'][number] | null; board: Board }>(`${base}/edges${id ? `/${id}` : ''}`, method, body);
+            install({ cards: [], board: result.board });
+            if (mounted.current) useBoard.getState().select([], result.edge?.id);
+            record();
+        } catch (error) { fail(error); }
+    }
+    const quickAdd = async (card: Card, side: Port) => {
+        try {
+            await flush();
+            const result = await boardRequest<Mutation>(`${base}/cards/${card.id}/quick-add`, 'POST', { side });
+            install(result);
+            if (mounted.current) { useBoard.getState().select(result.cards.map(c => c.id)); record(); }
+        } catch (error) { fail(error); }
+    };
+    const arrange = (card: Card, front: boolean) => {
+        const s = useBoard.getState(), ids = new Set(scopeCards(card));
+        const sorted = s.cards.filter(c => c.kind !== 'section').sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+        const rest = sorted.filter(c => !ids.has(c.id)), group = sorted.filter(c => ids.has(c.id));
+        const ordered = front ? [...rest, ...group] : [...group, ...rest];
+        s.editMany(Object.fromEntries(ordered.flatMap((c, z) => c.z === z ? [] : [[c.id, { z }]])));
+        record();
+    };
+    const decorate = (next: Partial<ToolSettings>) => {
+        const s = useBoard.getState(), ids = scopeCards();
+        s.editMany(Object.fromEntries(s.cards.filter(c => ids.includes(c.id) && ['shape', 'section', 'sticky'].includes(c.kind)).map(c => [c.id, {
+            ...(next.color ? { color: next.color } : {}),
+            ...(c.kind === 'shape' && next.shape ? { shape: next.shape } : {}),
+            ...(c.kind === 'sticky' && next.stickySize ? { width: next.stickySize, height: next.stickySize } : {}),
+        }])));
+        record();
+    };
+    const revert = async (card: Card, keep: boolean) => {
+        try {
+            await flush();
+            const latest = useBoard.getState().saved[card.id];
+            if (!latest) return;
+            install({ cards: [(await boardRequest<{ card: Card }>(`${base}/cards/${card.id}/revert`, 'POST', { keep, baseRev: latest.rev })).card] });
+            record();
+        } catch (error) { fail(error); }
+    };
+    const elsewhere = async (card: Card, action: CardAction) => {
+        try {
+            await flush();
+            const project = { slug }, label = itemLabel(card);
+            const text = card.markdown.trim(), back = `From the canvas “${title}”: [${label}](${canvasPath(project, boardId, card.id)})`;
+            if (action === 'session') {
+                router.push(`${newChatPath(project, chatWorkspace ? { slug: chatWorkspace } : undefined)}?${new URLSearchParams({ canvas: boardId, card: card.id })}`);
+            } else if (action === 'task') {
+                const { task } = await boardRequest<{ task: { title: string } }>('/api/tasks', 'POST', { projectId, title: label.slice(0, 200), body: [text.slice(0, 19000), back].filter(Boolean).join('\n\n') });
                 toast('Task created', { description: task.title, action: { label: 'Open tasks', onClick: () => router.push(projectSectionPath(`/${slug}`, 'tasks')) } });
             } else {
-                const { note } = await boardRequest(`/api/projects/${projectId}/notes`, 'POST', { title: label.slice(0, 200), markdown: [text, back].filter(Boolean).join('\n\n') });
+                const { note } = await boardRequest<{ note: { id: string; title: string } }>(`/api/projects/${projectId}/notes`, 'POST', { title: label.slice(0, 200), markdown: [text, back].filter(Boolean).join('\n\n') });
                 toast('Saved as note', { description: note.title, action: { label: 'Open note', onClick: () => router.push(projectSectionPath(`/${slug}`, 'library', { note: note.id })) } });
             }
-        } catch (e) { fail(e); }
+        } catch (error) { fail(error); }
     };
-    const center = () => { const v = handle.api.viewport.visible(); return { x: (v.left + v.right) / 2, y: v.top + (v.bottom - v.top) / 3 }; };
-    const count = board ? pendingOf(board, cards).cards.length + board.tombstones.length : 0;
-    const focused = focusIds.length > 0;
-    const quiet = useBoard(s => s.quiet !== null && s.quiet === s.focus.anchorId);
-    const later = deferred || busy;
+    const send = async (scope?: Scope, agent?: AskAgent) => {
+        try {
+            setAsk(a => ({ ...a, open: false }));
+            const live = useBoard.getState();
+            if (live.editing) endEdit(live.cards.find(c => c.id === live.editing?.id)!);
+            await flush();
+            const state = useBoard.getState();
+            if (!state.board) return;
+            const files = isFocus(scope) ? state.cards.filter(c => scope.focus.includes(c.id) && isVisual(c))
+                : attachments(pendingOf(state.board, state.cards, scope).cards, scope).attach;
+            for (const card of files) {
+                // The server decides which visuals this agent needs. Raw images don't need a flattened copy.
+                if (card.kind === 'image' && !card.strokes.length && !card.comments.some(t => t.x !== undefined) && card.mime !== 'image/svg+xml') continue;
+                const form = new FormData();
+                const blob = card.kind === 'chart' ? await flattenChart(card) : card.kind === 'drawing' ? await flattenDrawing(card) : await flattenImage(card, `${base}/cards/${card.id}/file`);
+                form.append('file', blob, 'annotated.png'); form.append('key', visualKey(card));
+                await boardRequest(`${base}/cards/${card.id}/annotated`, 'PUT', form);
+            }
+            const result = await boardRequest<{ sent: boolean; queued: number; held: number }>(`${base}/send`, 'POST', { scope, agent });
+            if (result.queued) toast('Ask queued', { description: 'It will start when an agent is available.' });
+            else if (!result.sent) toast('Nothing to send');
+            else if (result.held) toast(`${result.held} more visual cards are pending`);
+            if (result.sent || result.queued)
+                setDismissed(old => new Set([...old, ...members.flatMap(m => m.state === 'done' && m.turn ? [m.turn.id] : [])]));
+        } catch (error) { fail(error); }
+    };
+    const dismiss = (id: string) => setDismissed(old => new Set([...old, id]));
+    const undoTurn = async (id: string) => {
+        try {
+            await flush();
+            const result = await boardRequest<Mutation & { skipped: number }>(`${base}/turns/${id}/undo`, 'POST', {});
+            absorb(result, true); dismiss(id);
+            toast('Turn undone', { description: result.skipped ? `${result.skipped} ${result.skipped === 1 ? 'object was' : 'objects were'} changed later and kept.` : undefined });
+        } catch (error) { fail(error); }
+    };
+    const openAsk = (agent = false) => {
+        if (box) handle.api.viewport.reveal(sidesOf({ ...box, height: box.height + 74 }), { padding: 84 });
+        if (editing) endEdit(useBoard.getState().cards.find(c => c.id === editing.id)!);
+        setAsk(a => ({ open: true, agent, key: a.key + 1 }));
+    };
+    const getActions = (): ItemActions => ({
+        remove: card => void remove(scopeCards(card)), duplicate: card => duplicate(scopeCards(card)), copy: copyMenu, stack: arrange,
+        connected: card => {
+            const state = useBoard.getState(), ids = new Set(connectedIds(state.board?.edges ?? [], [card.id]));
+            state.select(state.cards.filter(c => ids.has(c.id) && selectable(c)).map(c => c.id));
+        },
+        open: elsewhere, onMention: scope => void send(scope), revert, quickAdd: (card, side) => void quickAdd(card, side), record, endEdit,
+        editorKey: (card, command) => {
+            if (command === 'stop') { endEdit(card); focusCanvas(); }
+            else if (command === 'send') void send();
+            else openAsk();
+        },
+    });
+    const latest = useRef<ItemActions>(getActions());
+    useLayoutEffect(() => { latest.current = getActions(); });
+    const [actions] = useState<ItemActions>(() => ({
+        remove: c => latest.current.remove(c), duplicate: c => latest.current.duplicate(c), copy: c => latest.current.copy(c),
+        stack: (c, f) => latest.current.stack(c, f), connected: c => latest.current.connected(c), open: (c, a) => latest.current.open(c, a),
+        onMention: s => latest.current.onMention(s), revert: (c, k) => latest.current.revert(c, k), quickAdd: (c, s) => latest.current.quickAdd(c, s),
+        record: () => latest.current.record(), endEdit: c => latest.current.endEdit(c), editorKey: (c, key) => latest.current.editorKey(c, key),
+    }));
+    const fit = (selected: boolean) => {
+        const area = selected ? box : bounds(cards, cards.map(c => c.id));
+        if (area) handle.api.viewport.fit(sidesOf(area), { padding: 84, maxZoom: selected ? 2 : 1.25 });
+    };
+    const pending = board ? pendingOf(board, cards).cards.length + board.tombstones.length : 0;
+    const error = useBoard(s => s.error);
+    useEffect(() => {
+        if (!error) return;
+        fail(error); useBoard.setState({ error: null });
+    }, [error]);
 
-    return <div className="relative flex h-full min-w-0 flex-col">
-    <header className="z-20 flex shrink-0 items-center gap-2 border-b bg-background px-3 py-2">
-      <h1 className="min-w-0 truncate font-semibold">{title}</h1>
-      <Hint label="Rename canvas"><BoardButton size="icon-xs" variant="ghost" aria-label="Rename canvas" onClick={() => setRenaming(true)}><PencilIcon aria-hidden="true"/></BoardButton></Hint>
-      <span className={cn('size-2 shrink-0 rounded-full', busy ? 'bg-sky-500' : 'bg-transparent')} role="status" aria-label={busy ? CANVAS_STATUS_LABEL.running : CANVAS_STATUS_LABEL.idle}/>
-      <div className="ml-auto flex items-center gap-2">
-        <Hint label={providerOf(model) === 'codex' ? "The canvas agent's model. Codex keeps its model until the canvas's agent session next starts." : "The canvas agent's model. A change applies from the next send."} side="bottom"><span role="group" aria-label="Canvas agent model"><ModelSelect models={models} value={model} onValueChange={pickModel}/></span></Hint>
-        <BoardButton size="sm" variant="outline" onClick={() => setCreating(true)}><PlusIcon aria-hidden="true"/>New canvas</BoardButton>
-      </div>
-    </header>
-    <div className="z-10 flex shrink-0 flex-wrap items-center gap-3 border-b bg-background px-3 py-2">
-      <BoardSegmented<Tool> aria-label="Tool" value={tool} onValueChange={v => v && setTool(v)} items={[
-          { value: 'write', label: <><TypeIcon aria-hidden="true"/>Write</>, hint: 'Write: click anywhere to type' },
-          { value: 'draw', label: <><PencilIcon aria-hidden="true"/>Draw</>, hint: 'Draw; Esc to stop', shortcut: 'd' },
-      ]}/>
-      <BoardToolbar aria-label="Canvas" className="gap-2">
-        <BoardToolbarButton size="sm" variant="outline" onClick={() => createDoc(center())}>Add text</BoardToolbarButton>
-        <BoardToolbarButton size="sm" variant="outline" onClick={() => imageInput.current?.click()}>Add image</BoardToolbarButton>
-        <BoardToolbarButton size="sm" variant="outline" onClick={() => handle.api.viewport.setViewport({ x: 0, y: 0, zoom: 1 })}>Reset view</BoardToolbarButton>
-      </BoardToolbar>
-      <input ref={imageInput} className="sr-only" tabIndex={-1} aria-hidden="true" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple onChange={e => { if (e.target.files) void upload(e.target.files, center()); e.target.value = ''; }}/>
-      <ZoomLabel board={handle}/></div>
-    <NewCanvasDialog open={creating} onOpenChange={setCreating} project={{ id: projectId, slug }} beforeLeave={() => flushAll(projectId, boardId)}/>
-    <CanvasNameDialog open={renaming} onOpenChange={setRenaming} title="Rename canvas" description="The name shows in the sidebar and the project's Canvas section." submitLabel="Rename" busyLabel="Renaming…" initial={title} onSubmit={rename}/>
-    {error && <div role="alert" className="z-30 bg-destructive/10 p-3 text-sm">{error} <BoardButton size="xs" onClick={() => useBoard.setState({ error: null })}>Dismiss</BoardButton></div>}
-    <BoardSurface base={base} board={handle} space={space} tool={tool} setTool={setTool} onCreateDoc={createDoc} onDraw={draw} onUpload={(files, at) => void upload(files, at)} onRemove={remove} onSend={scope => void sendRef.current(scope)} onRevert={revert} onAction={act}/>
-    <footer className="z-20 flex items-center gap-3 border-t bg-background p-3"><p className="flex-1 truncate text-xs" aria-live="polite">{activity || 'Click anywhere to write, drop an image, or press D to draw. Drag the background or hold Space to pan, Shift-drag to select; pinch, ⌘-scroll or + / − to zoom.'}</p><span className="text-sm">{focused && !quiet ? `${focusIds.length} in focus · ` : ''}{count} pending</span>{focused && <Hint label="Send what's in the focus" shortcut="mod+enter"><BoardButton onClick={() => void send({ focus: focusIds })}>Send focus</BoardButton></Hint>}<Hint label="Send every pending edit, comment and deletion on the canvas" shortcut={focused ? 'shift+mod+enter' : 'mod+enter'}><BoardButton variant={focused ? 'outline' : 'default'} onClick={() => void send()} disabled={!count} focusableWhenDisabled>{later ? 'Send all after this turn' : 'Send all'}</BoardButton></Hint></footer>
-    {sessionId && <NeedsYouTray />}
-  </div>;
+    return <div ref={frame} data-board-frame className="board-frame">
+        <BoardSurface base={base} handle={handle} tool={tool} choose={choose} space={space} drawingColor={settings.color} actions={actions}
+            selection={selection} sectionCounts={sectionCounts} commenting={commenting} members={presence.members} playback={presence.playback}
+            turns={turns} dismissed={dismissed} dismiss={dismiss} undoTurn={id => void undoTurn(id)} following={following} animated={animated}
+            fit={fit} ask={() => openAsk()} send={() => void send()} undo={direction => void history.step(direction)}
+            remove={() => {
+                const s = useBoard.getState();
+                if (s.selectedEdge) void editWire('DELETE', s.selectedEdge);
+                else void remove(scopeCards());
+            }}
+            removeEdge={id => void editWire('DELETE', id)} duplicate={() => duplicate(scopeCards())} copy={copyNative} paste={paste}
+            upload={(files, at) => void upload(files, at)} draw={draw}>
+            <BoardAsk key={ask.key} anchor={box} ids={selection} subject={subject} open={ask.open} onOpen={open => setAsk(a => ({ ...a, open }))}
+                agents={agents} models={models} defaultModel={model} newAgent={ask.agent} pending={pending} quiet={!!editing && !ask.open} send={(s, a) => void send(s, a)}/>
+        </BoardSurface>
+        <div className="board-panel board-title">
+            <LayoutDashboardIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
+            {inline === CANVAS_TITLE
+                ? <BoardTitleInput handle={handle}/>
+                : <h1><button type="button" className="truncate outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Rename canvas"
+                    onClick={() => handle.api.inline.start(CANVAS_TITLE)} onKeyDown={e => {
+                        if (e.key === 'F2') { e.preventDefault(); handle.api.inline.start(CANVAS_TITLE); }
+                    }}>{title}</button></h1>}
+            <BoardPopover title="Canvas settings" align="start" className="w-64" trigger={<BoardButton size="icon-xs" variant="ghost" aria-label="Canvas settings"><EllipsisIcon/></BoardButton>}>
+                <BoardButton size="sm" variant="ghost" onClick={() => setCreating(true)}><PlusIcon/>New canvas</BoardButton>
+                <div className="mt-2 flex items-center justify-between gap-2 border-t pt-3 text-xs">
+                    <span>Default model</span><ModelSelect models={models} value={model} onValueChange={next => {
+                        void boardRequest(base, 'PATCH', { model: next }).then(() => setModel(next)).catch(fail);
+                    }}/>
+                </div>
+            </BoardPopover>
+        </div>
+        <BoardRoster members={members} agents={agents} turns={turns} cards={cards} queued={presence.queued}
+            following={following} follow={follow} stop={id => { void api.control(id, { action: 'close' }).catch(fail); }}
+            undo={id => void undoTurn(id)} canStart={selection.length > 0} start={() => openAsk(true)}/>
+        <BoardDock tool={tool} choose={choose} pending={pending} ask={() => openAsk()} settings={settings} setSettings={setSettings}
+            decorate={decorate} canDecorate={cards.some(c => selection.includes(c.id) && ['sticky', 'shape', 'section'].includes(c.kind))}/>
+        <BoardUndo undo={history.undo} redo={history.redo} step={direction => void history.step(direction)}/>
+        <BoardZoom handle={handle} fit={fit}/>
+        <input ref={imageInput} className="sr-only" tabIndex={-1} aria-hidden="true" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple onChange={e => {
+            if (e.target.files) void upload(e.target.files, imagePoint.current ?? center());
+            e.target.value = '';
+        }}/>
+        <NewCanvasDialog open={creating} onOpenChange={setCreating} project={{ id: projectId, slug }} beforeLeave={flush}/>
+    </div>;
 }
 
-/** The zoom as a percentage; re-renders on its own as the view changes. */
-function ZoomLabel({ board }: { board: BoardHandle }) {
-    return <span className="text-xs text-muted-foreground tabular-nums">{Math.round(useView(board).zoom * 100)}%</span>;
+function BoardTitleInput({ handle }: { handle: ReturnType<typeof useBoardPrimitive> }) {
+    return <BoardInlineInput handle={handle} className="board-title-input" aria-label="Canvas name" maxLength={200}/>;
 }

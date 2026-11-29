@@ -30,7 +30,7 @@
     "desktop:dev": "npm run desktop:prepare && electron desktop",
     "desktop:pack": "npm run desktop:prepare && electron-builder --config desktop/builder.cjs --dir",
     "test:desktop": "node --test desktop/*.test.cjs",
-    "test:board": "node --conditions=react-server --test tests/board.test.cjs",
+    "test:board": "node --conditions=react-server --test tests/board.test.cjs tests/board-gestures.test.cjs",
     "desktop:release": "npm run desktop:pack && node scripts/archive-desktop.mjs"
   },
   "dependencies": {
@@ -54,8 +54,8 @@
     "@tiptap/pm": "^3.33.0",
     "@tiptap/react": "^3.33.0",
     "@tiptap/starter-kit": "^3.33.0",
-    "@ui-sdk/core": "0.1.0-beta.1",
-    "@ui-sdk/react": "0.1.0-beta.1",
+    "@ui-sdk/core": "0.1.0-beta.19",
+    "@ui-sdk/react": "0.1.0-beta.19",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "ai": "^7.0.164",
@@ -98,6 +98,7 @@
     "electron-builder": "26.18.0",
     "eslint": "^9",
     "eslint-config-next": "16.2.4",
+    "jsdom": "31.0.1",
     "tailwindcss": "^4",
     "typescript": "^5"
   },

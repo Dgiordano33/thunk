@@ -2,16 +2,82 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs/promises');const path=require('node:path');const os=require('node:os');const ts=require('typescript');const Module=require('node:module');
 require.extensions['.ts']=(module,filename)=>module._compile(ts.transpileModule(require('node:fs').readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,filename);
 const resolve=Module._resolveFilename;Module._resolveFilename=function(request,...rest){if(request.startsWith('@/'))request=path.join(__dirname,'..',request.slice(2)+'.ts');return resolve.call(this,request,...rest);};
-const store=require('../lib/board/store.ts');const {pendingOf,visualKey}=require('../lib/board/pending.ts');const {payload}=require('../lib/board/payload.ts');const {placement}=require('../lib/board/placement.ts');const {isHiddenSession}=require('../lib/agent/types.ts');
+const store=require('../lib/board/store.ts');const {pendingOf,visualKey,contentHash}=require('../lib/board/pending.ts');const {payload}=require('../lib/board/payload.ts');const {placement}=require('../lib/board/placement.ts');const {isHiddenSession}=require('../lib/agent/types.ts');
 async function dir(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'board-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return d;}
 test('CRUD persists revisions, rejects concurrent stale saves and invalid ids',async t=>{const d=await dir(t),c=await store.addCard(d,{markdown:'hello'});assert.equal(c.rev,1);const results=await Promise.allSettled([store.patchCard(d,c.id,1,{markdown:'one'}),store.patchCard(d,c.id,1,{markdown:'two'})]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(results.find(r=>r.status==='rejected').reason.status,409);assert.equal((await store.readCard(d,c.id)).rev,2);await assert.rejects(store.readCard(d,'../../secret'));});
 test('pending excludes geometry and includes replies, images, strokes and deletions; mentions do not include doc edits',async t=>{const d=await dir(t);const c=await store.addCard(d,{markdown:'a',baselineMarkdown:'a'});const b=await store.readBoard(d);c.x+=100;assert.equal(pendingOf(b,[c]).cards.length,0);c.markdown='b';assert.equal(pendingOf(b,[c]).cards.length,1);assert.equal(pendingOf(b,[c],{cardId:c.id,targetId:'t'}).cards.length,0);c.comments=[{id:'t',body:'question',quote:'a',author:'user',sentAt:'yesterday',resolved:false,replies:[{id:'r',body:'reply',author:'user',sentAt:null}]}];assert.equal(pendingOf(b,[c],{cardId:c.id,targetId:'t'}).cards.length,1);b.tombstones=['deleted'];assert.deepEqual(pendingOf(b,[c]).tombstones,['deleted']);assert.deepEqual(pendingOf(b,[c],{cardId:c.id,targetId:'t'}).tombstones,[]);});
 test('placement avoids existing cards and payload escapes untrusted XML',async t=>{const d=await dir(t),a=await store.addCard(d,{markdown:'</document><bad>',title:'A'}),b=await store.addCard(d,{title:'B'},a.id);assert.ok(b.x>=a.x+a.width+48);const p=placement([a,b],a);assert.notDeepEqual(p,{x:b.x,y:b.y});const text=payload(await store.snapshot(d));assert.match(text,/&lt;\/document&gt;/);assert.match(text,/canvas_update/);assert.equal(isHiddenSession({origin:{kind:'board'}}),true);assert.equal(isHiddenSession({origin:{kind:'chief'}}),false);});
+function liveAgent(id, origin, project = { id: 'p', slug: 'proj', dataKey: 'test' }, model = 'claude-sonnet-5-5') {
+  return {
+    id, meta: { id, origin, model, sdkSessionId: 'sdk-' + id, workspaceId: 'main', status: 'idle' },
+    ctx: { project, workspace: { id: 'main', slug: 'work' } },
+    driver: { isClosed: false, setModel: async () => {} }, pending: new Map(), events: [], subscribers: new Set(),
+  };
+}
+
+function mockBoardSessions(t, d) {
+  const project = { id: path.basename(d), slug: 'proj', dataKey: 'test' };
+  const lives = new Map(), sent = [], started = [], switched = [];
+  let failing = false;
+  function emit(live, event) {
+    live.events.push(event);
+    if (event.type === 'status') live.meta.status = event.state;
+    for (const handler of live.subscribers) handler(event);
+  }
+  const agent = {
+    getSession: id => lives.get(id),
+    isTerminated: live => live.driver.isClosed,
+    startSession: async input => {
+      started.push(input);
+      const id = project.id + '-' + started.length, live = liveAgent(id, input.origin, project, input.model);
+      live.meta.title = input.title;
+      live.driver.setModel = async model => switched.push(model);
+      lives.set(id, live);
+      return live;
+    },
+    resumeSession: async id => lives.get(id),
+    subscribe: (live, handler) => live.subscribers.add(handler),
+    emit,
+    setState: (live, state) => emit(live, { type: 'status', state }),
+    closeSession: id => {
+      const live = lives.get(id);
+      if (!live) return;
+      live.driver.isClosed = true;
+      emit(live, { type: 'status', state: 'closed' });
+      lives.delete(id);
+    },
+    pushUserMessage: (live, text, opts) => {
+      if (failing) throw new Error('dispatch failed');
+      sent.push({ live, text, opts });
+      emit(live, { type: 'status', state: 'running' });
+    },
+  };
+  const load = Module._load;
+  Module._load = function(request, ...rest) {
+    if (request === '@/lib/agent') return agent;
+    if (request === './workspace') return { ensureBoardWorkspace: async () => ({ id: 'main' }) };
+    if (request === '@/lib/db/repo/sessions') return { getSessionRow: async () => null };
+    if (request === './service' && rest[0]?.filename.endsWith('/board/session.ts')) return { boardFor: async () => ({ project, dir: d }) };
+    return load.call(this, request, ...rest);
+  };
+  t.after(() => { for (const id of lives.keys()) agent.closeSession(id); Module._load = load; });
+  delete require.cache[require.resolve('../lib/board/session.ts')];
+  return {
+    ...require('../lib/board/session.ts'), agent, project, lives, sent, started, switched,
+    failing: value => { failing = value; },
+    finish: async (live = sent.at(-1).live, markdown = '') => {
+      if (markdown) emit(live, { type: 'turn_complete', markdown });
+      emit(live, { type: 'status', state: 'idle' });
+      await new Promise(resolve => setImmediate(resolve));
+    },
+  };
+}
+
 test('agent tools preserve snapshots, reject ambiguous edits, reply and emit persisted revisions',async t=>{
   const d=await dir(t),events=[];const load=Module._load;
   Module._load=function(request,...rest){if(request==='@/lib/projects/paths')return{projectBoardsDir:(_,boardId)=>boardId&&boardId!=='main'?path.join(d,boardId):d};return load.call(this,request,...rest);};
   const {boardTools}=require('../lib/board/tools.ts');t.after(()=>{Module._load=load;});
-  const live={meta:{origin:{kind:'board'}},ctx:{project:{dataKey:'test'}}};let broken=false;const tools=boardTools(live,(_,e)=>{if(broken)throw new Error('broadcast down');events.push(e);});const call=(name,args)=>tools.find(t=>t.name===name).handler(args);
+  const live=liveAgent('canvas', {kind:'board'});let broken=false;const tools=boardTools(live,(_,e)=>{if(broken)throw new Error('broadcast down');events.push(e);});const call=(name,args)=>tools.find(t=>t.name===name).handler(args);
   const c=await store.addCard(d,{markdown:'one one',baselineMarkdown:'one one'});
   assert.equal((await call('canvas_edit_card',{card_id:c.id,edits:[{old_string:'one',new_string:'two'}]})).isError,true);
   assert.equal((await store.readCard(d,c.id)).rev,1);
@@ -34,7 +100,7 @@ test('agent tools preserve snapshots, reject ambiguous edits, reply and emit per
   // A failed broadcast still reports the saved card, so the agent does not retry and duplicate it.
   broken=true;const before=(await store.snapshot(d)).cards.length,quiet=await call('canvas_add_card',{markdown:'once'});broken=false;
   assert.ok(!quiet.isError);assert.equal((await store.snapshot(d)).cards.length,before+1);
-  const isolated=boardTools({meta:{origin:{kind:'board',boardId:'research'}},ctx:{project:{dataKey:'test'}}},(_,e)=>events.push(e));
+  const isolated=boardTools(liveAgent('research', {kind:'board',boardId:'research'}),(_,e)=>events.push(e));
   const response=await isolated.find(t=>t.name==='canvas_add_card').handler({markdown:'separate conversation'});
   assert.ok(!response.isError);assert.equal(events.at(-1).boardId,'research');
   assert.equal((await store.snapshot(path.join(d,'research'))).cards[0].markdown,'separate conversation');
@@ -46,45 +112,67 @@ test('canvas tools let other sessions create a canvas, write to it by id and bro
   Module._load=function(request,...rest){if(request==='@/lib/projects/paths')return{projectBoardsDir:(_,boardId)=>boardId&&boardId!=='main'?path.join(d,boardId):path.join(d,'main')};return load.call(this,request,...rest);};
   t.after(()=>{Module._load=load;});
   for(const k of Object.keys(require.cache))if(k.endsWith('/lib/board/tools.ts')||k.endsWith('/lib/board/service.ts'))delete require.cache[k];
-  const {canvasTools,boardTools,hasCanvasTools}=require('../lib/board/tools.ts');const {subscribeBoardChanges}=require('../lib/board/events.ts');
-  const changes=[];t.after(subscribeBoardChanges(c=>changes.push(c)));
+  const {canvasTools,boardTools,hasCanvasTools}=require('../lib/board/tools.ts');const {subscribeBoardEvents}=require('../lib/board/events.ts');
+  const changes=[];
   const project={id:'p1',slug:'proj',dataKey:'test'};
   assert.deepEqual(canvasTools({meta:{origin:{kind:'board'}},ctx:{project}}),[]);assert.deepEqual(canvasTools({meta:{origin:{kind:'top_chief'}},ctx:{project}}),[]);
   assert.equal(hasCanvasTools({meta:{origin:{kind:'worker',taskId:'t',chiefSessionId:null,scout:true}}}),true);
-  const tools=canvasTools({meta:{origin:{kind:'worker',taskId:'t',chiefSessionId:null}},ctx:{project}}),call=async(name,args)=>{const r=await tools.find(t=>t.name===name).handler(args);if(r.isError)return r;return JSON.parse(r.content[0].text);};
+  const tools=canvasTools(liveAgent('worker-1', {kind:'worker',taskId:'t',chiefSessionId:null}, project)),call=async(name,args)=>{const r=await tools.find(t=>t.name===name).handler(args);if(r.isError)return r;return JSON.parse(r.content[0].text);};
   assert.equal(boardTools({meta:{origin:{kind:'worker'}}},()=>{}).length,0);
   const created=await call('canvas_create',{name:'Research'});assert.equal(created.name,'Research');assert.equal(created.path,`/proj/canvas/${created.id}`);
   assert.ok((await call('canvas_list',{})).some(c=>c.id===created.id&&c.name==='Research'));
   assert.equal((await call('canvas_add_card',{canvas_id:'missing',markdown:'x'})).isError,true);assert.equal((await call('canvas_add_card',{canvas_id:'../x',markdown:'x'})).isError,true);
+  t.after(subscribeBoardEvents({projectId:project.id,boardId:created.id}, event => changes.push(event)));
   const card=await call('canvas_add_card',{canvas_id:created.id,markdown:'| a |\n|---|\n| 1 |',title:'Table'});
   assert.equal(card.canvas_id,created.id);assert.equal(card.author,'agent');assert.equal(card.path,`/proj/canvas/${created.id}?card=${card.id}`);
-  assert.deepEqual(changes.at(-1),{projectId:'p1',boardId:created.id,cardId:card.id});
+  assert.equal(changes.at(-1).type,'card');assert.equal(changes.at(-1).cards[0].id,card.id);assert.equal(card.by.role,'worker');
   const chart=await call('canvas_add_chart',{canvas_id:created.id,type:'bar',title:'Runs',x:'day',series:[{key:'ok'}],rows:[{day:'Mon',ok:1}],source_card_id:card.id,placement:'below'});
-  assert.equal(chart.kind,'chart');const snap=await store.snapshot(path.join(d,created.id));assert.equal(snap.cards.length,2);assert.deepEqual(snap.board.edges,[{source:card.id,target:chart.id}]);
+  assert.equal(chart.kind,'chart');const snap=await store.snapshot(path.join(d,created.id));assert.equal(snap.cards.length,2);assert.deepEqual(snap.board.edges.map(({source,target})=>({source,target})),[{source:card.id,target:chart.id}]);
   const main=await call('canvas_add_card',{canvas_id:'main',markdown:'on main'});assert.equal(main.path,`/proj/canvas?card=${main.id}`);assert.equal((await store.snapshot(path.join(d,'main'))).cards.length,1);
   assert.equal((await call('canvas_edit_card',{canvas_id:created.id,card_id:card.id,markdown:'revised'})).markdown,'revised');
-  assert.match(tools.find(t=>t.name==='canvas_read').description,/Canvas cards/);
+  assert.match(tools.find(t=>t.name==='canvas_read').description,/Canvas objects/);
 });
-test('send stamps only the dispatched scope, preserves baseline for mentions, and retains pending work on dispatch failure',async t=>{
- const d=await dir(t);let fail=false,content='';const live={id:'session',meta:{sdkSessionId:'sdk',model:require('../lib/env.ts').env.DEFAULT_MODEL},events:[]};const load=Module._load;
- Module._load=function(request,...rest){if(request==='@/lib/agent')return{liveMeta:()=>null,resumeSession:async()=>live,startSession:async()=>live,subscribe:()=>{},emit:()=>{},pushUserMessage:(_,text)=>{if(fail)throw new Error('dispatch failed');content=text;}};if(request==='./workspace')return{ensureBoardWorkspace:async()=>({id:'main'})};if(request==='@/lib/db/repo/sessions')return{getSessionRow:async()=>null};if(request==='./service'&&rest[0]?.filename.endsWith('/board/session.ts'))return{boardFor:async()=>({project:{id:'p'},dir:d})};return load.call(this,request,...rest);};t.after(()=>{Module._load=load;});
- const {sendBoard}=require('../lib/board/session.ts');const c=await store.addCard(d,{markdown:'new',baselineMarkdown:'old',comments:[{id:'t',quote:'new',body:'question',author:'user',sentAt:null,resolved:false,replies:[]}]});
- await sendBoard('p',{cardId:c.id,targetId:'t'});let saved=await store.readCard(d,c.id);assert.equal(saved.baselineMarkdown,'old');assert.ok(saved.comments[0].sentAt);assert.match(content,/mode="mention"/);
- fail=true;await assert.rejects(sendBoard('p'),/dispatch failed/);assert.equal((await store.readCard(d,c.id)).baselineMarkdown,'old');
- fail=false;await sendBoard('p');saved=await store.readCard(d,c.id);assert.equal(saved.baselineMarkdown,'new');assert.equal(pendingOf(await store.readBoard(d),[saved]).cards.length,0);assert.equal((await store.readBoard(d)).agent.sdkSessionId,'sdk');
+test('dispatch stamps only the sent scope and preserves pending work on failure', async t => {
+  const d = await dir(t), harness = mockBoardSessions(t, d);
+  const card = await store.addCard(d, { markdown: 'new', baselineMarkdown: 'old', comments: [
+    { id: 't', quote: 'new', body: 'question', author: 'user', sentAt: null, resolved: false, replies: [] },
+  ] });
+  await harness.sendBoard(harness.project.id, { cardId: card.id, targetId: 't' });
+  let saved = await store.readCard(d, card.id);
+  assert.equal(saved.baselineMarkdown, 'old');
+  assert.ok(saved.comments[0].sentAt);
+  assert.match(harness.sent[0].text, /mode="mention"/);
+  await harness.finish();
+  harness.failing(true);
+  await assert.rejects(harness.sendBoard(harness.project.id), /dispatch failed/);
+  assert.equal((await store.readCard(d, card.id)).baselineMarkdown, 'old');
+  harness.failing(false);
+  await harness.sendBoard(harness.project.id);
+  saved = await store.readCard(d, card.id);
+  assert.equal(saved.baselineMarkdown, 'new');
+  assert.equal(pendingOf(await store.readBoard(d), [saved]).cards.length, 0);
+  assert.ok((await store.readBoard(d)).agents[0].sdkSessionId);
 });
-test('cluster flood-fills nearby rects; intersecting and focusIds combine anchor, rect and manual edits',()=>{
-  const {cluster,intersecting,bounds,focusIds}=require('../lib/board/focus.ts');
-  const cards=[{id:'a',x:0,y:0,width:900,height:100},{id:'b',x:0,y:150,width:900,height:100},{id:'c',x:0,y:300,width:200,height:50},{id:'far',x:3000,y:0,width:100,height:100}];
-  assert.deepEqual(cluster(cards,'a'),['a','b','c']);
-  assert.deepEqual(cluster(cards,'a',10),['a']);
-  assert.deepEqual(cluster(cards,'missing'),[]);
-  assert.deepEqual(intersecting(cards,{x:2900,y:-50,width:200,height:100}),['far']);
-  assert.deepEqual(bounds(cards,['a','c']),{x:0,y:0,width:900,height:350});
-  assert.equal(bounds(cards,[]),null);
-  assert.deepEqual(focusIds(cards,{anchorId:'a',rect:{x:3050,y:0,width:10,height:10},add:[],remove:['b']}),['a','c','far']);
-  assert.deepEqual(focusIds(cards,{anchorId:null,rect:null,add:['far'],remove:[]}),['far']);
+
+test('selection expands a section by object centers and keeps unrelated neighbors out', () => {
+  const { bounds, connectedIds } = require('../lib/board/focus.ts');
+  const { emptyPress, moveGroup, sectionContents, selectionContents } = require('../lib/board/interaction.ts');
+  const s = { id: 'section', x: 0, y: 0, width: 200, height: 180, kind: 'section' };
+  const a = { id: 'a', x: 40, y: 40, width: 40, height: 30, kind: 'doc' };
+  const b = { ...a, id: 'b', x: 190, y: 130 };
+  const child = { ...b, id: 'legacy', below: 'a', prompt: true };
+  const cards = [s, a, b, child];
+  assert.deepEqual(sectionContents(cards, s), ['a']);
+  assert.deepEqual(selectionContents(cards, ['section']), ['section', 'a']);
+  assert.deepEqual(selectionContents(cards, ['a']), ['a']);
+  assert.deepEqual(moveGroup(cards, ['section'], 'section'), ['section', 'a', 'legacy']);
+  assert.deepEqual(bounds(cards, ['a']), { x: 40, y: 40, width: 40, height: 30 });
+  assert.deepEqual(connectedIds([{ source: 'a', target: 'b' }, { source: 'b', target: 'section' }], ['a']), ['a', 'b', 'section']);
+  assert.equal(emptyPress(false), 'text');
+  assert.equal(emptyPress(true), 'clear');
+  assert.equal(emptyPress(false, true), 'clear');
 });
+
 test('extendDrawing grows the bbox and keeps existing strokes in place',()=>{
   const {extendDrawing,DRAWING_PAD}=require('../lib/board/drawing.ts');
   const first=extendDrawing({x:0,y:0,width:0,height:0,strokes:[]},[{x:100,y:100},{x:200,y:150}],'s1');
@@ -98,15 +186,50 @@ test('extendDrawing grows the bbox and keeps existing strokes in place',()=>{
   assert.ok(next.strokes.flatMap(s=>s.points).every(p=>p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1));
   assert.equal(next.width,400+DRAWING_PAD-(100-DRAWING_PAD));
 });
-test('positioned create skips placement and doc width defaults to 900',async t=>{
-  const d=await dir(t),a=await store.addCard(d,{markdown:'a'});assert.equal(a.width,900);
+test('positioned create skips placement, with fitted text by default',async t=>{
+  const d=await dir(t),a=await store.addCard(d,{markdown:'a'});assert.equal(a.width,48);assert.equal(a.fixedWidth,false);
   const b=await store.addCard(d,{markdown:'b',x:a.x,y:a.y});assert.deepEqual([b.x,b.y],[a.x,a.y]);
   const img=await store.addCard(d,{kind:'image'});assert.equal(img.width,420);
 });
+function boardRoutes(dir) {
+  const load = Module._load;
+  const filename = require.resolve('../lib/board/routes.ts');
+  delete require.cache[filename];
+  Module._load = function(request, parent, ...rest) {
+    if (request === '@/lib/agent') return { getSession: () => null };
+    if (parent?.filename === filename) {
+      if (request === './service') return { boardFor: async () => ({ project: { id: 'p' }, dir }) };
+      if (request === './session' || request === './refresh') return {};
+    }
+    return load.call(this, request, parent, ...rest);
+  };
+  try { return require(filename); }
+  finally { Module._load = load; delete require.cache[filename]; }
+}
+
+test('history preserves refresh approval only for the stored card and command', async t => {
+  const d = await dir(t), { history } = boardRoutes(d);
+  const approved = { command: 'read-metrics', approved: true, refreshedAt: 'earlier' };
+  const original = await store.addCard(d, { kind: 'chart', chartSource: approved });
+  async function apply(before, after) {
+    const res = await history.POST(new Request('http://x', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cards: [{ id: original.id, before, after }], edges: [] }),
+    }), { params: Promise.resolve({ id: 'p' }) });
+    assert.equal(res.status, 200);
+    return (await res.json()).cards[0];
+  }
+  const moved = await apply(original, { ...original, x: 200, chartSource: { command: approved.command } });
+  assert.deepEqual(moved.chartSource, approved);
+  const changed = await apply(moved, { ...moved, chartSource: { ...approved, command: 'read-other-metrics' } });
+  assert.deepEqual(changed.chartSource, { command: 'read-other-metrics' });
+  await apply(changed, null);
+  const restored = await apply(null, original);
+  assert.deepEqual(restored.chartSource, { command: approved.command });
+});
+
 test('deleting a never-sent card leaves no tombstone; deleting a sent card does',async t=>{
-  const d=await dir(t);const load=Module._load;
-  Module._load=function(request,...rest){if(request==='@/lib/agent')return{getSession:()=>null};if(request==='./service'&&rest[0]?.filename.endsWith('/board/routes.ts'))return{boardFor:async()=>({project:{id:'p'},dir:d}),addImageCard:async()=>{}};if(request==='./session'&&rest[0]?.filename.endsWith('/board/routes.ts'))return{sendBoard:async()=>({})};if(request==='./refresh'&&rest[0]?.filename.endsWith('/board/routes.ts'))return{refreshChart:async()=>({})};return load.call(this,request,...rest);};t.after(()=>{Module._load=load;});
-  const {item}=require('../lib/board/routes.ts');
+  const d=await dir(t), {item}=boardRoutes(d);
   const del=c=>item.DELETE(new Request('http://x',{method:'DELETE',body:JSON.stringify({baseRev:c.rev}),headers:{'content-type':'application/json'}}),{params:Promise.resolve({id:'p',cardId:c.id})});
   const fresh=await store.addCard(d,{});assert.equal((await del(fresh)).status,200);assert.deepEqual((await store.readBoard(d)).tombstones,[]);
   const sent=await store.addCard(d,{markdown:'x',baselineMarkdown:'x',sentAt:'now'});await del(sent);assert.deepEqual((await store.readBoard(d)).tombstones,[sent.id]);
@@ -115,50 +238,59 @@ test('focus scope returns every listed card in reading order and the focus paylo
   const d=await dir(t);const low=await store.addCard(d,{markdown:'second',baselineMarkdown:'second',x:0,y:500});const high=await store.addCard(d,{markdown:'first',baselineMarkdown:'first',x:0,y:0});const right=await store.addCard(d,{markdown:'beside',baselineMarkdown:'',x:950,y:0});
   const drawing=await store.addCard(d,{kind:'drawing',x:0,y:900,width:100,height:80});await store.addCard(d,{markdown:'outside'});
   const state=await store.snapshot(d);const ids=[low.id,high.id,right.id,drawing.id];state.board.tombstones=['gone'];
+  state.board.agents = [{ id: 'a1', sessionId: 's1', sdkSessionId: null, seen: { [high.id]: contentHash(high), [low.id]: contentHash(low) } }];
   const pending=pendingOf(state.board,state.cards,{focus:ids});
   assert.deepEqual(pending.cards.map(c=>c.id),[right.id,drawing.id]);assert.deepEqual(pending.seen.map(c=>c.id),[high.id,low.id]);assert.deepEqual(pending.tombstones,[]);
   const text=payload(state,{focus:ids});assert.match(text,/mode="focus"/);assert.doesNotMatch(text,/@@/);assert.doesNotMatch(text,/outside/);
   assert.match(text,new RegExp(`id="${high.id}"[^>]*seen="true">first</card>`));assert.match(text,/<document>beside<\/document>/);assert.doesNotMatch(text,/<document>first/);
-  assert.match(text,new RegExp(`source_card_id="${drawing.id}"`));assert.match(text,/x="0" y="500" width="900"/);assert.match(text,new RegExp(`<drawing>${drawing.id}.annotated.png</drawing>`));assert.doesNotMatch(text,/<deleted>/);
+  assert.match(text,/x="0" y="500" width=/);assert.match(text,new RegExp(`<drawing>${drawing.id}.annotated.png</drawing>`));assert.doesNotMatch(text,/<deleted>/);
 });
-test('focus send stamps the group, attaches drawings and rejects more than five images',async t=>{
-  const d=await dir(t);let message=null;const live={id:'session',meta:{sdkSessionId:'sdk',model:require('../lib/env.ts').env.DEFAULT_MODEL},events:[]};const load=Module._load;
-  Module._load=function(request,...rest){if(request==='@/lib/agent')return{liveMeta:()=>null,resumeSession:async()=>live,startSession:async()=>live,subscribe:()=>{},emit:()=>{},pushUserMessage:(_,text,opts)=>{message={text,opts};}};if(request==='./workspace')return{ensureBoardWorkspace:async()=>({id:'main'})};if(request==='@/lib/db/repo/sessions')return{getSessionRow:async()=>null};if(request==='./service'&&rest[0]?.filename.endsWith('/board/session.ts'))return{boardFor:async()=>({project:{id:'p'},dir:d})};return load.call(this,request,...rest);};t.after(()=>{Module._load=load;});
-  delete require.cache[require.resolve('../lib/board/session.ts')];const {sendBoard}=require('../lib/board/session.ts');
-  const empty=await store.addCard(d,{markdown:'  '});assert.equal((await sendBoard('p',{focus:[empty.id]})).sent,false);assert.equal(message,null);
-  const doc=await store.addCard(d,{markdown:'plan',comments:[{id:'t',quote:'',body:'q',author:'user',sentAt:null,resolved:false,replies:[]}]});
-  const drawing=await store.addCard(d,{kind:'drawing',width:50,height:50,strokes:[{id:'s',points:[{x:0,y:0}],sentAt:null}]});
-  const png=Buffer.from('89504e470d0a1a0a00','hex');await store.atomic(path.join(d,'assets',`${drawing.id}.annotated.png`),png);await store.atomic(path.join(d,'assets',`${drawing.id}.annotated.key`),visualKey(drawing));
-  await store.patchCard(d,drawing.id,0,{x:500});const moved=await store.readCard(d,drawing.id);assert.equal(moved.rev,drawing.rev+1);
-  assert.equal((await sendBoard('p',{focus:[doc.id,drawing.id]})).sent,true);
-  assert.match(message.text,/mode="focus"/);assert.equal(message.opts.images.length,1);assert.match(message.opts.images[0].url,/^data:image\/png;base64,/);
-  const savedDoc=await store.readCard(d,doc.id),savedDrawing=await store.readCard(d,drawing.id);
-  assert.equal(savedDoc.baselineMarkdown,'plan');assert.ok(savedDoc.sentAt);assert.ok(savedDoc.comments[0].sentAt);assert.ok(savedDrawing.sentAt);assert.ok(savedDrawing.strokes[0].sentAt);
-  assert.equal(pendingOf(await store.readBoard(d),[savedDoc,savedDrawing]).cards.length,0);
-  message=null;assert.equal((await sendBoard('p',{focus:[doc.id,drawing.id]})).sent,false);assert.equal(message,null);
-  const follow=await store.addCard(d,{markdown:'and then?'});await sendBoard('p',{focus:[doc.id,drawing.id,follow.id]});
-  assert.equal(message.opts.images.length,0);assert.match(message.text,/<document>and then\?<\/document>/);assert.doesNotMatch(message.text,/<document>plan/);
-  // A typed instruction goes even when the group holds nothing new, and stays on the canvas as a chip under the group.
-  message=null;const asked=await sendBoard('p',{focus:[doc.id,follow.id],prompt:' Why <this>? '});assert.equal(asked.sent,true);
-  const chip=(await store.snapshot(d)).cards.find(c=>c.prompt);assert.equal(chip.markdown,'Why <this>?');assert.ok(chip.sentAt);assert.equal(chip.baselineMarkdown,chip.markdown);
-  assert.match(message.text,/<instruction>Why &lt;this&gt;\?<\/instruction>/);assert.ok(message.text.includes(`source_card_id="${chip.id}"`));assert.doesNotMatch(message.text,/<document>/);
-  assert.ok((await store.readBoard(d)).edges.some(e=>e.target===chip.id));assert.ok((await store.readBoard(d)).lastSend);
-  assert.equal(pendingOf(await store.readBoard(d),[chip]).cards.length,0);
-  const inked=await store.addCard(d,{kind:'drawing',width:50,height:50,strokes:[{id:'s2',points:[{x:0,y:0}],sentAt:null}]});
-  await store.atomic(path.join(d,'assets',`${inked.id}.annotated.key`),visualKey({...inked,strokes:[]}));
-  await assert.rejects(sendBoard('p',{focus:[inked.id]}),e=>e.status===409);assert.equal((await store.readCard(d,inked.id)).sentAt,null);
-  const many=[];for(let i=0;i<6;i++)many.push((await store.addCard(d,{kind:'drawing',width:10,height:10})).id);
-  await assert.rejects(sendBoard('p',{focus:many}),e=>e.status===400);
+test('selection asks mark card content per agent and reserve an area without a prompt chip', async t => {
+  const d = await dir(t), harness = mockBoardSessions(t, d), p = harness.project.id;
+  const empty = await store.addCard(d, { markdown: ' ' });
+  assert.equal((await harness.sendBoard(p, { focus: [empty.id] })).sent, false);
+  assert.equal(harness.started.length, 0);
+  const doc = await store.addCard(d, { markdown: 'Plan' });
+  const drawing = await store.addCard(d, { kind: 'drawing', width: 50, height: 50, strokes: [{ id: 's', points: [{ x: 0, y: 0 }], sentAt: null }] });
+  const png = Buffer.from('89504e470d0a1a0a00', 'hex');
+  await store.atomic(path.join(d, 'assets', drawing.id + '.annotated.png'), png);
+  await store.atomic(path.join(d, 'assets', drawing.id + '.annotated.key'), visualKey(drawing));
+  const scope = { focus: [doc.id, drawing.id], prompt: 'Why <this>?' };
+  assert.equal((await harness.sendBoard(p, scope)).sent, true);
+  assert.equal(harness.sent[0].opts.images.length, 1);
+  assert.match(harness.sent[0].text, /<instruction>Why &lt;this&gt;\?<\/instruction>/);
+  assert.match(harness.sent[0].text, /<work_area /);
+  assert.equal((await store.snapshot(d)).cards.some(c => c.prompt), false);
+  assert.equal((await store.readCard(d, doc.id)).baselineMarkdown, 'Plan');
+  assert.ok((await store.readCard(d, drawing.id)).strokes[0].sentAt);
+  await harness.finish();
+  await harness.sendBoard(p, scope);
+  assert.equal(harness.sent[1].opts.images.length, 0);
+  assert.match(harness.sent[1].text, /seen="true"/);
+  await harness.sendBoard(p, scope);
+  assert.equal(harness.sent[2].opts.images.length, 1);
+  assert.doesNotMatch(harness.sent[2].text, /seen="true">/);
+  assert.equal(harness.started[1].origin.readOnly, true);
+  assert.equal(harness.started[1].title, 'Claude 2');
 });
-test('send all holds images over the per-turn cap instead of marking them sent',async t=>{
-  const d=await dir(t);let message=null;const live={id:'session',meta:{sdkSessionId:'sdk',model:require('../lib/env.ts').env.DEFAULT_MODEL},events:[]};const load=Module._load;
-  Module._load=function(request,...rest){if(request==='@/lib/agent')return{liveMeta:()=>null,resumeSession:async()=>live,startSession:async()=>live,subscribe:()=>{},emit:()=>{},pushUserMessage:(_,text,opts)=>{message={text,opts};}};if(request==='./workspace')return{ensureBoardWorkspace:async()=>({id:'main'})};if(request==='@/lib/db/repo/sessions')return{getSessionRow:async()=>null};if(request==='./service'&&rest[0]?.filename.endsWith('/board/session.ts'))return{boardFor:async()=>({project:{id:'p'},dir:d})};return load.call(this,request,...rest);};t.after(()=>{Module._load=load;});
-  delete require.cache[require.resolve('../lib/board/session.ts')];const {sendBoard}=require('../lib/board/session.ts');
-  const png=Buffer.from('89504e470d0a1a0a00','hex');const ids=[];
-  for(let i=0;i<7;i++){const c=await store.addCard(d,{kind:'drawing',x:0,y:i*100,width:10,height:10});ids.push(c.id);await store.atomic(path.join(d,'assets',`${c.id}.annotated.png`),png);await store.atomic(path.join(d,'assets',`${c.id}.annotated.key`),visualKey(c));}
-  const result=await sendBoard('p');assert.equal(result.sent,true);assert.equal(result.held,2);assert.equal(message.opts.images.length,5);
-  const after=await Promise.all(ids.map(id=>store.readCard(d,id)));assert.deepEqual(after.map(c=>!!c.sentAt),[true,true,true,true,true,false,false]);
+
+test('send pending holds extra images and selection asks enforce the image cap', async t => {
+  const d = await dir(t), harness = mockBoardSessions(t, d), p = harness.project.id, ids = [];
+  const png = Buffer.from('89504e470d0a1a0a00', 'hex');
+  for (let i = 0; i < 7; i++) {
+    const c = await store.addCard(d, { kind: 'drawing', x: 0, y: i * 100, width: 24, height: 24 });
+    ids.push(c.id);
+    await store.atomic(path.join(d, 'assets', c.id + '.annotated.png'), png);
+    await store.atomic(path.join(d, 'assets', c.id + '.annotated.key'), visualKey(c));
+  }
+  await assert.rejects(harness.sendBoard(p, { focus: ids }), /Send up to 5/);
+  const result = await harness.sendBoard(p);
+  assert.equal(result.held, 2);
+  assert.equal(harness.sent[0].opts.images.length, 5);
+  const after = await Promise.all(ids.map(id => store.readCard(d, id)));
+  assert.deepEqual(after.map(c => !!c.sentAt), [true, true, true, true, true, false, false]);
 });
+
 test('agent cards stack under their source with estimated heights; geometry saves ignore stale revisions; client ids are honoured',async t=>{
   const d=await dir(t);const {stack}=require('../lib/board/layout.ts');const {estimateHeight}=require('../lib/board/placement.ts');
   const src=await store.addCard(d,{markdown:'prompt',x:0,y:0,height:100});
@@ -172,12 +304,6 @@ test('agent cards stack under their source with estimated heights; geometry save
   await assert.rejects(store.patchCard(d,src.id,src.rev,{markdown:'stale'}),e=>e.status===409);
   const own=await store.addCard(d,{id:'draft-1',markdown:'typed'});assert.equal(own.id,'draft-1');await assert.rejects(store.addCard(d,{id:'draft-1'}),e=>e.status===409);
   const {imageAspect}=require('../lib/board/service.ts');assert.equal(imageAspect(Buffer.from('<svg xmlns="x" viewBox="0 0 200 100">'),'image/svg+xml'),.5);
-});
-test('a resized outline is exactly what sits inside it',()=>{
-  const {focusIds}=require('../lib/board/focus.ts');
-  const cards=[{id:'a',x:0,y:0,width:900,height:100},{id:'b',x:0,y:150,width:900,height:100},{id:'c',x:0,y:300,width:200,height:50}];
-  assert.deepEqual(focusIds(cards,{anchorId:'a',rect:{x:-20,y:-20,width:940,height:240},add:[],remove:[],fixed:true}),['a','b']);
-  assert.deepEqual(focusIds(cards,{anchorId:'a',rect:{x:-20,y:-20,width:940,height:240},add:[],remove:[],fixed:false}),['a','b','c']);
 });
 test('chart axis ticks are round, include zero and cover the data; values format with their unit',()=>{
   const {niceTicks,formatValue}=require('../lib/board/chart.ts');
@@ -227,43 +353,329 @@ test('chart refresh runs the confirmed command in the workspace and refuses a ch
   await assert.rejects(refreshChart({},d,c.id,'echo nope; exit 3'),e=>e.status===422);
   const doc=await store.addCard(d,{markdown:'x'});await assert.rejects(refreshChart({},d,doc.id,'true'),/no source/);
 });
-test('interaction helpers: positions, stacks, move patches, widths, lasso, outline and culling',()=>{
-  const {positionsOf,boxesOf,stackGroup,movePatches,widthPatch,lassoFocus,outlineFocus,visibleIds,OUTLINE}=require('../lib/board/interaction.ts');
-  const card=(id,x,y,extra={})=>({id,x,y,width:100,height:50,kind:'doc',below:null,...extra});
-  const a=card('a',0,0),b=card('b',0,70,{below:'a'}),c=card('c',0,140,{below:'b'}),d=card('d',500,0);
-  assert.deepEqual(positionsOf([a,d]),{a:{x:0,y:0},d:{x:500,y:0}});
-  assert.deepEqual(positionsOf([a,d],{keys:['a'],from:{a:{x:9,y:9}}}),{a:{x:9,y:9},d:{x:500,y:0}});
-  const boxes=boxesOf([a,card('p',0,0,{prompt:true}),card('w',0,0,{kind:'drawing'})],{x:1,y:2,width:3,height:4});
-  assert.deepEqual(Object.keys(boxes),['a',OUTLINE]);assert.deepEqual(boxesOf([a],null),{a:{x:0,y:0,width:100,height:50}});
-  assert.deepEqual(stackGroup([a,b,c,d],'a'),['a','b','c']);assert.deepEqual(stackGroup([a,b,c,d],'b'),['b','c']);
-  assert.deepEqual(stackGroup([card('x',0,0,{below:'y'}),card('y',0,0,{below:'x'})],'x'),['x','y']);
-  // Only the active card is unstacked; followers keep `below`; missing ids and unmoved cards are ignored.
-  assert.deepEqual(movePatches([a,b,c,d],{b:{x:10,y:80},c:{x:10,y:150},d:{x:500,y:0},gone:{x:1,y:1}},'b'),{b:{x:10,y:80,below:null},c:{x:10,y:150}});
-  assert.deepEqual(movePatches([a],{a:{x:5,y:5}},'a'),{a:{x:5,y:5}});
-  assert.deepEqual(widthPatch(80.4),{width:120});assert.deepEqual(widthPatch(5000),{width:2000});assert.deepEqual(widthPatch(300.6),{width:301});
-  assert.deepEqual(lassoFocus({anchorId:null,rect:null,add:['a'],remove:['b','d']},['a','b','c'],['a']),{add:['a','b','c'],remove:['d']});
-  // Cards already in focus through the anchor's cluster are not pinned into `add`.
-  assert.deepEqual(lassoFocus({anchorId:'x',rect:null,add:[],remove:[]},['x','y','c'],['x','y']),{add:['c'],remove:[]});
-  const f=outlineFocus([a,d],{anchorId:'d',rect:null,add:['x'],remove:['y']},{x:-10,y:-10,width:200,height:100});
-  assert.deepEqual(f,{rect:{x:-10,y:-10,width:200,height:100},fixed:true,add:[],remove:[],anchorId:null});
-  assert.equal(outlineFocus([a],{anchorId:'a',rect:null,add:[],remove:[]},{x:0,y:0,width:200,height:200}).anchorId,'a');
-  const view={left:0,top:0,right:400,bottom:300};
-  assert.deepEqual(visibleIds([a,d],view,1),['a']);assert.deepEqual(visibleIds([a,d],view,.39),[]);
-  assert.deepEqual(visibleIds([card('e',400,0)],view,1),[]);assert.deepEqual(visibleIds([card('e',399,0)],view,1),['e']);
+test('geometry helpers preserve reply stacks, fit old text cards and fix a dragged width', () => {
+  const { positionsOf, boxesOf, stackGroup, movePatches, resizePatch, fitsWidth, visibleIds } = require('../lib/board/interaction.ts');
+  const card = (id, x, y, extra = {}) => ({ id, x, y, width: 100, height: 50, kind: 'doc', below: null, ...extra });
+  const a = card('a', 0, 0), b = card('b', 0, 70, { below: 'a' }), c = card('c', 0, 140, { below: 'b' }), d = card('d', 500, 0);
+  assert.deepEqual(positionsOf([a, d]), { a: { x: 0, y: 0 }, d: { x: 500, y: 0 } });
+  assert.deepEqual(Object.keys(boxesOf([a, card('p', 0, 0, { prompt: true }), card('w', 0, 0, { kind: 'drawing' })])), ['a']);
+  assert.deepEqual(stackGroup([a, b, c, d], 'a'), ['a', 'b', 'c']);
+  assert.deepEqual(movePatches([a, b, c, d], { b: { x: 10, y: 80 }, c: { x: 10, y: 150 }, d: { x: 500, y: 0 } }), { b: { x: 10, y: 80, below: null }, c: { x: 10, y: 150 } });
+  assert.deepEqual(resizePatch(a, { width: 300.6 }), { width: 301, fixedWidth: true });
+  assert.equal(fitsWidth({ ...a, width: 900 }), true);
+  assert.equal(fitsWidth({ ...a, width: 900, fixedWidth: true }), false);
+  assert.equal(fitsWidth(a), false);
+  const view = { left: 0, top: 0, right: 400, bottom: 300 };
+  assert.deepEqual(visibleIds([a, d], view, 1), ['a']);
+  assert.deepEqual(visibleIds([a, d], view, .39), []);
 });
+
 test('a board agent runs the board\'s model, else the app default',()=>{const {boardModel}=require('../lib/board/model.ts');const {env}=require('../lib/env.ts');assert.equal(boardModel({model:'claude-haiku-5-5'}),'claude-haiku-5-5');assert.equal(boardModel({}),env.DEFAULT_MODEL);assert.equal(boardModel({model:''}),env.DEFAULT_MODEL);});
-test('canvas status: waiting on the person beats running; a chief\'s question or no session is idle',()=>{const {canvasStatus}=require('../lib/board/status.ts');assert.equal(canvasStatus(null),'idle');assert.equal(canvasStatus({status:'running'}),'running');assert.equal(canvasStatus({status:'starting'}),'running');assert.equal(canvasStatus({status:'running'},1),'waiting');assert.equal(canvasStatus({status:'awaiting',waitingOn:null}),'waiting');assert.equal(canvasStatus({status:'awaiting',waitingOn:'chief'}),'idle');assert.equal(canvasStatus({status:'idle'}),'idle');});
-test('ensureBoardSession starts with the board\'s model or the default, and switches a live session in place',async t=>{
-  const d=await dir(t);const started=[],switched=[];let live=null;const load=Module._load;
-  const make=model=>({id:'s'+started.length,meta:{sdkSessionId:null,model,status:'idle'},events:[],driver:{setModel:async m=>{switched.push(m);}}});
-  Module._load=function(request,...rest){if(request==='@/lib/agent')return{liveMeta:()=>live&&{...live.meta,workspaceId:'main'},resumeSession:async()=>live,startSession:async input=>{started.push(input.model);live=make(input.model);return live;},subscribe:()=>{},emit:()=>{},pushUserMessage:()=>{},closeSession:()=>{live=null;},getSession:()=>live,isTerminated:()=>false,setState:()=>{}};if(request==='./workspace')return{ensureBoardWorkspace:async()=>({id:'main'})};if(request==='@/lib/db/repo/sessions')return{getSessionRow:async()=>null};if(request==='./service'&&rest[0]?.filename.endsWith('/board/session.ts'))return{boardFor:async()=>({project:{id:'p'},dir:d})};return load.call(this,request,...rest);};t.after(()=>{Module._load=load;});
-  for(const k of Object.keys(require.cache))if(k.endsWith('/lib/board/session.ts'))delete require.cache[k];
-  const {ensureBoardSession}=require('../lib/board/session.ts');const {env}=require('../lib/env.ts');
-  await ensureBoardSession('p');assert.deepEqual(started,[env.DEFAULT_MODEL]);
-  // A Claude model change on a live session switches it without a new session.
-  let b=await store.readBoard(d);b.model='claude-haiku-5-5';await store.saveBoard(d,b);
-  await ensureBoardSession('p');assert.deepEqual(started,[env.DEFAULT_MODEL]);assert.deepEqual(switched,['claude-haiku-5-5']);assert.equal(live.meta.model,'claude-haiku-5-5');
-  // A provider change can't continue the transcript: it starts a new session on the new model.
-  b=await store.readBoard(d);b.model='gpt-5.5-codex';await store.saveBoard(d,b);
-  await ensureBoardSession('p');assert.deepEqual(started,[env.DEFAULT_MODEL,'gpt-5.5-codex']);
+test('canvas status prioritizes requests from any agent', () => {
+  const { canvasStatus } = require('../lib/board/status.ts');
+  assert.equal(canvasStatus([]), 'idle');
+  assert.equal(canvasStatus(['idle', 'done']), 'idle');
+  assert.equal(canvasStatus(['idle', 'working']), 'running');
+  assert.equal(canvasStatus(['working', 'waiting']), 'waiting');
+});
+test('per-agent models survive a default change and can switch within or between providers', async t => {
+  const d = await dir(t), harness = mockBoardSessions(t, d), { env } = require('../lib/env.ts');
+  const p = harness.project.id;
+  const initial = await harness.ensureBoardSession(p);
+  assert.deepEqual(harness.started.map(a => a.model), [env.DEFAULT_MODEL]);
+  const b = await store.readBoard(d);
+  b.model = 'gpt-5.5-codex';
+  await store.saveBoard(d, b);
+  const same = await harness.ensureBoardSession(p);
+  assert.equal(same.agent.id, initial.agent.id);
+  assert.equal(same.agent.model, env.DEFAULT_MODEL);
+  await harness.ensureBoardSession(p, 'main', same.agent, { model: 'claude-haiku-5-5' });
+  assert.deepEqual(harness.switched, ['claude-haiku-5-5']);
+  await harness.ensureBoardSession(p, 'main', same.agent, { model: b.model });
+  assert.deepEqual(harness.started.map(a => a.model), [env.DEFAULT_MODEL, b.model]);
+  assert.equal(harness.started[1].resumeSdkSessionId, undefined);
+});
+
+test('legacy edges get stable ids and the former agent is the first roster entry', async t => {
+  const d = await dir(t);
+  await store.atomic(path.join(d, 'board.json'), JSON.stringify({
+    id: 'main', rev: 0, viewport: { x: 0, y: 0, zoom: 1 }, edges: [{ source: 'a', target: 'b' }],
+    agent: { sessionId: 'old-session', sdkSessionId: 'old-sdk' }, tombstones: [], lastSend: null,
+  }));
+  const first = await store.readBoard(d), second = await store.readBoard(d);
+  assert.deepEqual(first.agents, [{ id: 'old-session', sessionId: 'old-session', sdkSessionId: 'old-sdk', seen: {} }]);
+  assert.ok(first.edges[0].id);
+  assert.equal(first.edges[0].id, second.edges[0].id);
+  await store.saveBoard(d, first);
+  assert.equal(JSON.parse(await fs.readFile(path.join(d, 'board.json'))).agent, undefined);
+});
+
+test('fitting notes and routing connectors handles different box positions', () => {
+  const { fitText } = require('../lib/board/fit-text.ts');
+  const { routeConnector } = require('../lib/board/connector.ts');
+  const measure = (text, size) => text.length * size / 2;
+  assert.equal(fitText('One', 100, 90, measure), 23);
+  assert.ok(fitText('An exceptionallylongword mixed with short words', 75, 45, measure) < 23);
+  assert.equal(fitText('a\nb\nc\nd\ne\nf', 100, 120, measure), 15);
+  assert.equal(fitText('a\n\nb', 100, 60, measure), 15);
+  const a = { x: 0, y: 0, width: 100, height: 80 }, b = { ...a, x: 230 };
+  const right = routeConnector(a, b);
+  assert.equal(right.from, 'e');
+  assert.equal(right.to, 'w');
+  assert.match(right.path, /^M 100 40 C .* 230 40$/);
+  assert.deepEqual(right.label, { x: 165, y: 40 });
+  assert.equal(routeConnector(a, { ...b, x: 40, y: -220 }).from, 'n');
+  assert.equal(routeConnector(b, a).from, 'w');
+});
+
+test('reservations avoid each other and placement packs or grows within free space', () => {
+  const { reserveArea, placeInArea } = require('../lib/board/areas.ts');
+  const { contains, overlaps } = require('../lib/board/focus.ts');
+  const card = { x: 40, y: 40, width: 200, height: 80 };
+  const reserved = Array.from({ length: 4 }).reduce(areas => [...areas, reserveArea([card, ...areas], card)], []);
+  for (const [i, area] of reserved.entries()) {
+    assert.ok(!overlaps(area, card));
+    assert.ok(reserved.every((other, j) => i === j || !overlaps(area, other)));
+  }
+  const res = placeInArea(reserved[0], [card], reserved.slice(1), 300, 120);
+  const next = placeInArea(res.area, [card, res.at], reserved.slice(1), 200, 120);
+  assert.ok(contains(res.area, res.at) && contains(next.area, next.at));
+  assert.ok(!overlaps(res.at, next.at));
+  const wide = placeInArea({ x: 0, y: 0, width: 430, height: 300 }, [], [], 900, 200);
+  assert.ok(wide.area.width > 430 && contains(wide.area, wide.at));
+});
+
+test('presence reports real targets and pending requests, and leaves its board on close', t => {
+  const { actorOf } = require('../lib/board/actors.ts');
+  const { observeBoardSession, targetBoard, boardPresence, presenceStatus } = require('../lib/board/presence.ts');
+  const { subscribeBoardEvents } = require('../lib/board/events.ts');
+  const project = { id: 'presence-project', slug: 'proj', dataKey: 'test' };
+  const live = liveAgent('scout-1', { kind: 'worker', scout: true }, project, 'gpt-5.5-codex');
+  assert.deepEqual(actorOf(live.meta), { sessionId: 'scout-1', provider: 'codex', role: 'scout', name: 'Scout' });
+  const address = { projectId: project.id, boardId: 'research' }, messages = [], unrelated = [];
+  t.after(subscribeBoardEvents(address, e => messages.push(e)));
+  t.after(subscribeBoardEvents({ ...address, boardId: 'other' }, e => unrelated.push(e)));
+  targetBoard(address, live, 'Reading canvas', { cardIds: ['a'] });
+  assert.equal(boardPresence(address).presence[0].color, 1);
+  observeBoardSession(live, { type: 'tool_use', name: 'Read' });
+  assert.equal(messages.at(-1).presence.doing, 'Reading files');
+  assert.deepEqual(messages.at(-1).presence.target.cardIds, ['a']);
+  observeBoardSession(live, { type: 'ask_question', requestId: 'q', toolUseId: 'tool', questions: [] });
+  assert.equal(messages.at(-1).presence.requests[0].id, 'q');
+  assert.equal(presenceStatus(project.id)[0].status, 'waiting');
+  observeBoardSession(live, { type: 'question_resolved', requestId: 'q', answers: {} });
+  observeBoardSession(live, { type: 'status', state: 'idle' });
+  assert.equal(messages.at(-1).presence.target, undefined);
+  assert.equal(messages.at(-1).presence.state, 'done');
+  observeBoardSession(live, { type: 'status', state: 'closed' });
+  assert.deepEqual(messages.at(-1), { type: 'left', sessionId: live.id });
+  assert.deepEqual(boardPresence(address).presence, []);
+  assert.deepEqual(unrelated, []);
+});
+
+test('four live agents reserve separate areas, then a queued ask starts when a slot is free', async t => {
+  const d = await dir(t), h = mockBoardSessions(t, d), projectId = h.project.id;
+  const { boardPresence, activeBoardTurns } = require('../lib/board/presence.ts');
+  const { overlaps } = require('../lib/board/focus.ts');
+  const { readOnlySession } = require('../lib/workers/prompt.ts');
+  const address = { projectId, boardId: 'main' }, card = await store.addCard(d, { markdown: 'Launch' });
+  const results = await Promise.all(Array.from({ length: 5 }, (_, i) =>
+    h.sendBoard(projectId, { focus: [card.id], prompt: `Ask ${i}` }, 'main', i === 2 ? { allowRepoEdits: true } : undefined)));
+  assert.equal(results.filter(r => r.sent).length, 4);
+  assert.equal(results.at(-1).queued, 1);
+  assert.equal(boardPresence(address).queued, 1);
+  assert.deepEqual(h.started.map(s => readOnlySession(s.origin)), [false, true, false, true]);
+  const areas = activeBoardTurns(address).map(run => run.area);
+  assert.ok(areas.every((area, i) => !overlaps(area, card) && areas.every((other, j) => i === j || !overlaps(area, other))));
+  await h.finish(h.sent[1].live);
+  for (let i = 0; i < 50 && h.sent.length < 5; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(h.sent.length, 5);
+  assert.match(h.sent.at(-1).text, /Ask 4/);
+  assert.equal(h.lives.size, 4);
+  for (let i = 0; i < 50 && boardPresence(address).queued; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(boardPresence(address).queued, 0);
+});
+
+test('a rejected visual ask at capacity keeps the idle agent and its roster entry', async t => {
+  const d = await dir(t), h = mockBoardSessions(t, d), p = h.project.id;
+  const agents = await Promise.all(Array.from({ length: 4 }, () => h.ensureBoardSession(p, 'main', undefined, { newAgent: true })));
+  const original = await store.readBoard(d);
+  const drawing = await store.addCard(d, { kind: 'drawing' });
+  const scope = { focus: [drawing.id], prompt: 'Describe this' };
+
+  await assert.rejects(h.sendBoard(p, scope, 'main', { newAgent: true }), { status: 409, message: /visual card changed/ });
+  assert.equal(h.started.length, 4);
+  assert.equal(h.sent.length, 0);
+  assert.deepEqual([...h.lives.keys()], agents.map(({ live }) => live.id));
+  assert.deepEqual((await store.readBoard(d)).agents, original.agents);
+
+  await store.atomic(path.join(d, 'assets', drawing.id + '.annotated.key'), visualKey(drawing));
+  await store.atomic(path.join(d, 'assets', drawing.id + '.annotated.png'), Buffer.from('flattened drawing'));
+  assert.equal((await h.sendBoard(p, scope, 'main', { newAgent: true })).sent, true);
+  assert.equal(h.started.length, 5);
+  assert.equal(h.lives.size, 4);
+  assert.equal(h.lives.has(agents.at(-1).live.id), false);
+});
+
+test('a long final reply with no board write lands in the reserved area', async t => {
+  const d = await dir(t), h = mockBoardSessions(t, d), p = h.project.id;
+  const { activeBoardTurns } = require('../lib/board/presence.ts');
+  const { contains } = require('../lib/board/focus.ts');
+  const doc = await store.addCard(d, { markdown: 'Make a plan' });
+  await h.sendBoard(p, { focus: [doc.id] });
+  const [turn] = activeBoardTurns({ projectId: p, boardId: 'main' });
+  const response = 'Here is the plan. '.repeat(23);
+  await h.finish(h.sent[0].live, response.trim());
+  let card;
+  for (let i = 0; i < 50 && !card; i++) {
+    card = (await store.snapshot(d)).cards.find(c => c.turn === turn.id);
+    if (!card) await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(card?.markdown, response.trim());
+  assert.equal(card?.by.role, 'canvas');
+  assert.ok(contains(turn.area, card));
+});
+
+test('whiteboard tools lay out objects, restrict moves, relabel edges and journal the turn', async t => {
+  const d = await dir(t), project = { id: 'whiteboard-tools', slug: 'proj', dataKey: 'test' };
+  const live = liveAgent('canvas-building', { kind: 'board', agentId: 'builder' }, project);
+  const load = Module._load;
+  Module._load = function(request, ...rest) {
+    if (request === '@/lib/projects/paths') return { projectBoardsDir: () => d };
+    return load.call(this, request, ...rest);
+  };
+  delete require.cache[require.resolve('../lib/board/tools.ts')];
+  t.after(() => { Module._load = load; });
+  const { boardTools, canvasTools } = require('../lib/board/tools.ts');
+  const { startBoardTurn, finishBoardTurn } = require('../lib/board/presence.ts');
+  const { overlaps, contains } = require('../lib/board/focus.ts');
+  const { sectionContents } = require('../lib/board/interaction.ts');
+  const { turnUndo } = require('../lib/board/turns.ts');
+  const address = { projectId: project.id, boardId: 'main' };
+  const a = await store.addCard(d, { markdown: 'Alpha', x: 30, y: 20 });
+  const b = await store.addCard(d, { markdown: 'Beta', x: 130, y: 20 });
+  const untouched = await store.addCard(d, { markdown: 'Leave it', x: 300, y: 20 });
+  const area = { x: 650, y: 80, width: 1400, height: 1300 };
+  startBoardTurn(address, live, { id: 'work', ask: 'Sort these', area, selection: new Set([a.id, b.id]) });
+  const tools = boardTools(live, () => {});
+  const external = canvasTools(liveAgent('scout-2', { kind: 'worker', scout: true }, project));
+  const call = async (name, args, set = tools) => {
+    const result = await set.find(t => t.name === name).handler(args);
+    return result.isError ? result : JSON.parse(result.content[0].text);
+  };
+  assert.ok((await call('canvas_arrange', { groups: [{ title: 'Forbidden move', card_ids: [untouched.id] }] })).isError);
+  const sorted = await call('canvas_arrange', { groups: [{ title: 'Decisions', card_ids: [a.id, b.id] }] });
+  const section = sorted.cards.find(c => c.kind === 'section');
+  assert.ok(contains(area, section));
+  assert.deepEqual(sectionContents(sorted.cards, section).sort(), [a.id, b.id].sort());
+  assert.equal((await store.readCard(d, untouched.id)).x, untouched.x);
+  const notes = await call('canvas_add_group', { title: 'Ideas', as: 'sticky', items: [{ text: 'First', color: 'pink' }, { text: 'Second' }] });
+  const sticky = notes.cards.find(c => c.color === 'pink');
+  assert.ok(contains(area, sticky));
+  const more = await call('canvas_add_group', { section_id: notes.cards.find(c => c.kind === 'section').id, items: [{ text: 'Third' }] });
+  assert.ok(more.cards.some(c => c.kind === 'doc'));
+  const graph = await call('canvas_add_diagram', { nodes: [{ key: 'a', text: 'Start' }, { key: 'b', text: 'Check', shape: 'diamond' }], edges: [{ from: 'a', to: 'b', label: 'Yes' }] });
+  assert.equal(graph.edges[0].label, 'Yes');
+  assert.ok(!overlaps(graph.cards[0], graph.cards[1]));
+  assert.ok(graph.cards.every(c => contains(area, c) && c.by.sessionId === live.id));
+  const wire = await call('canvas_connect', { from: graph.edges[0].source, to: graph.edges[0].target, label: '  Approved  ' });
+  assert.equal(wire.id, graph.edges[0].id);
+  assert.equal(wire.label, 'Approved');
+  assert.ok((await call('canvas_add_diagram', { nodes: [{ key: 'a', text: 'Start' }], edges: [{ from: 'a', to: 'missing' }] })).isError);
+  const wrap = await call('canvas_add_section', { title: 'Reference', card_ids: [untouched.id], color: 'blue' });
+  assert.ok(contains(wrap, untouched));
+  const edit = await call('canvas_edit_card', { card_id: sticky.id, markdown: 'Updated' });
+  assert.equal(edit.agentEdit.markdown, 'First');
+  const read = await call('canvas_read', { card_ids: [sticky.id] });
+  assert.equal(read.find(c => c.id === sticky.id).color, 'pink');
+  assert.equal(read.find(c => c.id === sticky.id).section_id, notes.cards.find(c => c.kind === 'section').id);
+  for (const name of ['canvas_add_group', 'canvas_add_diagram', 'canvas_add_section', 'canvas_connect', 'canvas_arrange'])
+    assert.ok(external.find(t => t.name === name)?.schema.canvas_id);
+  const scout = await call('canvas_add_group', { canvas_id: 'main', title: 'Scout notes', items: [{ text: 'Evidence' }] }, external);
+  assert.equal(scout.cards[0].by.role, 'scout');
+  const loose = await store.addCard(d, { markdown: 'Loose', x: 2000, y: 2000 });
+  const sorted2 = await call('canvas_arrange', { canvas_id: 'main', groups: [{ title: 'Scout sort', card_ids: [loose.id] }] }, external);
+  assert.ok(!sorted2.isError, 'sessions outside a canvas ask can arrange cards');
+
+  await store.patchCard(d, a.id, (await store.readCard(d, a.id)).rev, { markdown: 'Edited by you' });
+  finishBoardTurn(address, live.id, 'work');
+  const state = await store.snapshot(d), turn = state.board.journal.find(turn => turn.id === 'work');
+  const undo = turnUndo({ cards: state.cards, edges: state.board.edges }, turn);
+  assert.equal(undo.skipped, 1);
+  await store.commitChanges(d, state, undo.diff);
+  assert.equal((await store.readCard(d, a.id)).markdown, 'Edited by you');
+  assert.equal((await store.readCard(d, b.id)).x, b.x);
+  assert.ok((await store.snapshot(d)).cards.every(c => c.id !== section.id && c.id !== sticky.id));
+  assert.equal((await store.readBoard(d)).edges.some(e => e.id === wire.id), false);
+});
+
+test('history diffs patch fields and resurrect cards under the original id', async t => {
+  const d = await dir(t);
+  const first = await store.addCard(d, { markdown: 'Sent', baselineMarkdown: 'Sent', sentAt: 'earlier' });
+  const from = { cards: [first], edges: [] };
+  const edited = { ...first, markdown: 'Changed', x: first.x + 50, width: 300, fixedWidth: true };
+  const step = { cards: [edited], edges: [] };
+  const { historyDiff, applyBoardDiff } = require('../lib/board/history.ts');
+  const diff = historyDiff(from, step);
+  const remote = { ...first, title: 'Agent title' };
+  assert.deepEqual(applyBoardDiff({ ...from, cards: [remote] }, diff).cards[0], { ...edited, title: remote.title });
+  assert.equal(historyDiff(step, { cards: [], edges: [] }).cards[0].after, null);
+  await store.commitChanges(d, await store.snapshot(d), historyDiff(from, { cards: [], edges: [] }));
+  assert.deepEqual((await store.readBoard(d)).tombstones, [first.id]);
+  await store.commitChanges(d, await store.snapshot(d), historyDiff({ cards: [], edges: [] }, from));
+  assert.deepEqual((await store.readBoard(d)).tombstones, []);
+  assert.equal((await store.readCard(d, first.id)).markdown, 'Sent');
+});
+
+test('agent history rebasing uses the tool’s fields through a racing user autosave', () => {
+  const { landedChanges, applyBoardDiff } = require('../lib/board/history.ts');
+  const initial = store.newCard({ id: 'a', x: 10, y: 10, markdown: 'Initial' });
+  const written = { ...initial, y: 25, markdown: 'The agent wrote this' };
+  const user = { ...written, x: 70, y: 40 };
+  const changes = landedChanges({ cards: [initial], edges: [] }, { cards: [written], edges: [] }, { cards: [user], edges: [] });
+  assert.deepEqual(applyBoardDiff({ cards: [initial], edges: [] }, changes).cards[0],
+    { ...initial, markdown: written.markdown });
+});
+
+test('an ask sends the displayed ids when a card arrives inside a selected section', async t => {
+  const d = await dir(t), h = mockBoardSessions(t, d), p = h.project.id;
+  const section = await store.addCard(d, { kind: 'section', x: 0, y: 0, width: 400, height: 300, markdown: 'Research' });
+  const seen = await store.addCard(d, { x: 10, y: 10, markdown: 'Visible choice' });
+  await store.addCard(d, { x: 15, y: 100, markdown: 'A later addition' });
+  await h.sendBoard(p, { focus: [section.id, seen.id], prompt: 'Summarize these' });
+  assert.match(h.sent[0].text, /<document>Visible choice<\/document>/);
+  assert.doesNotMatch(h.sent[0].text, /A later addition/);
+});
+
+test('turn history keeps the latest twenty and protects edits made between agent steps', () => {
+  const { recordTurn, turnUndo } = require('../lib/board/turns.ts');
+  const actor = { sessionId: 'canvas-agent', name: 'Claude', role: 'canvas', provider: 'claude' };
+  const original = store.newCard({ id: 'source', markdown: 'Original' });
+  const first = { ...original, markdown: 'First agent edit' };
+  const user = { ...first, markdown: 'User edit during the turn' };
+  const last = { ...user, markdown: 'Second agent edit' };
+  const change = (before, after) => ({ cards: [{ id: original.id, before, after }], edges: [] });
+  let journal = [];
+  for (let i = 0; i < 25; i++) journal = recordTurn(journal, 'turn-' + i, actor, change(original, first), []);
+  journal = recordTurn(journal, 'turn-24', actor, change(user, last), []);
+  assert.equal(journal.length, 20);
+  const undo = turnUndo({ cards: [last], edges: [] }, journal.at(-1));
+  assert.equal(undo.skipped, 1);
+  assert.deepEqual(undo.diff.cards, []);
+});
+
+test('asking another agent leaves the edit pending for the primary agent', async t => {
+  const d = await dir(t), h = mockBoardSessions(t, d), p = h.project.id;
+  const other = await store.addCard(d, { markdown: 'Other', baselineMarkdown: 'Other', x: 600 });
+  const edited = await store.addCard(d, { markdown: 'Draft', baselineMarkdown: '' });
+  assert.equal((await h.sendBoard(p, { focus: [other.id], prompt: 'Hi' })).sent, true);
+  await h.finish(h.sent[0].live);
+  assert.equal((await h.sendBoard(p, { focus: [edited.id], prompt: 'Thoughts?' }, 'main', { newAgent: true })).sent, true);
+  assert.equal(h.started.length, 2);
+  assert.equal((await store.readCard(d, edited.id)).baselineMarkdown, '');
+  await h.finish(h.sent[1].live);
+  assert.equal((await h.sendBoard(p)).sent, true);
+  assert.equal(h.sent[2].live, h.sent[0].live);
+  assert.match(h.sent[2].text, /Draft/);
+  assert.equal((await store.readCard(d, edited.id)).baselineMarkdown, 'Draft');
 });

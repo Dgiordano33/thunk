@@ -9,7 +9,7 @@ export async function cardPrompt(project: Project, boardId: string, cardId: stri
   try {
     const { dir } = await boardFor(project.id, boardId);
     const c = await readCard(dir, cardId);
-    const text = c.kind === "doc" ? c.markdown.trim() : "";
+    const text = c.markdown.trim();
     return `${text || c.title}\n\n(From a card on this project's canvas: ${canvasPath(project, boardId, c.id)})`;
   } catch {
     return undefined;

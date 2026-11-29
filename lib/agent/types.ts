@@ -1,7 +1,7 @@
 import type { PromptImage } from "@/lib/prompts/schema";
 import type { RunTrigger } from "@/lib/routines/types";
 export type SessionOrigin =
-  | { kind: "board"; boardId?: string }
+  | { kind: "board"; boardId?: string; agentId?: string; readOnly?: boolean }
   | { kind: "routine"; routineId: string; runId: string; routineName: string; trigger?: RunTrigger }
   | { kind: "chief" }
   /** Routes top-level notes to project chiefs; lives in the internal Home project. */

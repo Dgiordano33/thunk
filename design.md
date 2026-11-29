@@ -253,16 +253,19 @@ Avoid introducing a second palette, a replacement frame, or pixel-styled body te
 
 ### Canvas board interactions
 
-The Canvas board (`components/board/`) builds its gestures and controls on UI SDK (`@ui-sdk/core`, `@ui-sdk/react`, pinned to an exact beta). Keep every SDK call in two files so a beta change touches only them:
+The canvas fills its pane. Its title and roster float at the top, with the tool dock, zoom, and history controls at the bottom. Solar uses the shared `.dock` glass treatment. Vanilla uses opaque surfaces from the application card and border tokens. The selected objects and the Ask bar show the exact scope the agent will receive.
 
-- `board-primitive.ts` defines the `board` primitive: pan and zoom (`createViewport`, 20%–200%), card moves (`createMove`, with stacked cards following), card widths and the focus outline (one `createResize`, the outline under the `@focus` key), and Shift-drag selection (`createLasso`). Gestures run on drafts and live styles, so a drag renders nothing until the drop, which writes the store once.
-- `board-ui.tsx` styles UI SDK parts with `buttonVariants`: `BoardButton`, `BoardToolbar`, `BoardToggle`, `BoardSegmented`, `Hint` (a tooltip with its shortcut, used in place of `title`), `Confirm` (a top-layer popover) and `BoardMenu` (a top-layer menu, like a card's Create task / Save as note / Start session).
+Open text is the default. Click an existing text card to place the caret. Drag before releasing to move the card with its selection. Escape leaves the editor and selects the object. A plain drag on empty space draws a selection rectangle. Space-drag, the hand tool, middle drag, and trackpad scrolling pan the board. Section membership uses each object’s center, and moving a section carries its contents and existing reply stacks with it.
 
-`use-board-primitive.tsx` connects the primitive to React; `lib/board/interaction.ts` holds the pure store mappings and is unit-tested. The zustand store stays the only durable state: the primitive is fed positions, boxes and focus ids, and reports changes back. Inside the world, size screen-constant chrome with `calc(Npx / var(--canvas-zoom))` rather than reading the zoom in React. The TipTap bubble menu and freehand drawing remain custom.
+The board pins UI SDK to an exact beta and keeps its calls in three files.
 
-A card is placed by `left: var(--hold-x, <x>)` / `top: var(--hold-y, <y>)`: while it is dragged the primitive sets those to where the drag started, so a remote edit (an agent's board_op) that moves it, or restacks it, can't move it under the pointer. Window-level canvas keys yield to popups: an Escape that closes a tooltip, popover or dialog does nothing else, and Delete only acts when focus is on the canvas. On coarse pointers the picked card shows its grip, toolbar and width handle, since there is no hover.
+- `board-primitive.ts` owns `createViewport` (10%–400%, fit, reveal, and find in page), `createSelection`, `createLasso`, `bindDrag`, `createMove`, `createResize`, `nearestInDirection`, `createFocusRecovery`, `createConnect`, `createInlineEdit`, `createUndoStack`, and `announce`.
+- `use-board-primitive.tsx` binds the parts to React and registers scoped shortcuts. The undo stack describes user gestures. Agent writes update all snapshots, keeping those changes in place through undo and redo. The turn journal handles Undo turn on the server.
+- `board-ui.tsx` styles toolbars, toggles, tooltips, context menus, popovers, avatars, hover cards, and the mention picker. The shortcuts sheet reads the registered keys.
 
-`e2e/` covers these interactions in a browser (`npm run test:e2e`): stacks, chart and image cards, the outline, touch, edits landing mid-gesture, and keyboard. Run it after bumping UI SDK.
+Text editing still uses TipTap. Freehand strokes collect coalesced pointer samples. Move, resize, and connector drafts stay in the primitive until the gesture commits. Connector paths follow draft positions and sizes. Keep in-world controls readable with `calc(Npx / var(--canvas-zoom))`. Give resize handles, ports, and toolbar actions accessible names, and reduce motion when the user requests it.
+
+The Canvas styles add two color families in [app/board.css](app/board.css). `--board-*-fill`, `--board-*-ink`, and `--board-*-edge` style stickies, shapes, sections, and marker ink. `--agent-1` through `--agent-6` identify collaborators with cursors, rings, work areas, and avatar borders. Request and session states use the application’s status colors. Both looks have light and dark values.
 
 ## Checks when extending the design
 

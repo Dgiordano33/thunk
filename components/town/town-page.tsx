@@ -59,7 +59,7 @@ export async function TownPage({ params, searchParams }: PageProps<"/[project]">
     }),
     listItems(vaultDirOf(project)).catch(() => []),
     getLook(),
-    listCanvasesWithStatus(project.dataKey).catch(() => []),
+    listCanvasesWithStatus(project.dataKey, project.id).catch(() => []),
   ]);
   const canvasesWaiting = canvases.some((c) => c.status === "waiting");
   const sessions = await listSessions({ projectId: id, limit: 500 }, rows);

@@ -56,3 +56,11 @@ export const card = (page: Page, id: string) => page.locator(`[data-card][data-i
 
 /** The board's project's Canvas group in the sidebar. */
 export const sidebarCanvases = (page: Page, board: Board) => page.getByRole('group', { name: `${board.name} canvases`, exact: true });
+
+export const canvasSurface = (page: Page) => page.locator('[data-board-surface]');
+export async function dragCanvas(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+    await page.mouse.up();
+}

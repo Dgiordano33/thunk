@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="conductor-theme" content="none">
+<title>Canvas whiteboard mock</title>
+<!--
+  Mock for plans/canvas-whiteboard-plan.md. Static and self-contained: no app code, no data.
+  Scene 1: several agents at work on one canvas. Scene 2: asking about a selection and reviewing a turn.
+  Open text cards are the default object; the sticky, the shapes and the sections are options from the dock.
+  Colours are the looks' own tokens from app/globals.css (Solar by default, Vanilla from the bar); the --agent-* and --note-* families are proposed.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: light dark; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root {
+    /* Solar look, from :root.look-space in app/globals.css */
+    --bg: light-dark(oklch(0.975 0.012 285), oklch(0.155 0.05 275));
+    --fg: light-dark(oklch(0.2 0.06 272), oklch(0.97 0.012 280));
+    --card: light-dark(oklch(0.99 0.006 285), oklch(0.19 0.06 280));
+    --popover: light-dark(oklch(0.99 0.008 285 / 0.95), oklch(0.185 0.06 282 / 0.94));
+    --muted: light-dark(oklch(0.945 0.02 285), oklch(0.25 0.06 282));
+    --muted-fg: light-dark(oklch(0.45 0.06 272), oklch(0.76 0.045 275));
+    --accent-bg: light-dark(oklch(0.935 0.026 285), oklch(0.27 0.07 282));
+    --border: light-dark(oklch(0.3 0.08 270 / 0.16), oklch(0.86 0.06 265 / 0.16));
+    --primary: light-dark(oklch(0.24 0.08 272), oklch(0.96 0.02 280));
+    --primary-fg: light-dark(oklch(0.98 0.01 285), oklch(0.17 0.06 280));
+    --sidebar: light-dark(oklch(0.975 0.014 282 / 0.78), oklch(0.14 0.05 274 / 0.72));
+    --sky-top: light-dark(oklch(0.962 0.022 250), oklch(0.14 0.055 265));
+    --sky-bot: light-dark(oklch(0.972 0.032 330), oklch(0.215 0.1 302));
+    --rule: light-dark(oklch(0.25 0.08 265 / 0.45), oklch(0.86 0.06 250 / 0.4));
+    --meta: light-dark(oklch(0.45 0.05 265), oklch(0.78 0.045 262));
+    --sel: light-dark(oklch(0.5 0.15 280), oklch(0.8 0.1 280));
+    --run: light-dark(oklch(0.48 0.11 160), oklch(0.82 0.13 160));
+    --run-soft: light-dark(oklch(0.6 0.13 160 / 0.13), oklch(0.8 0.13 160 / 0.12));
+    --attn: light-dark(oklch(0.66 0.15 70), oklch(0.86 0.15 85));
+    --attn-ink: light-dark(oklch(0.5 0.12 65), oklch(0.86 0.15 85));
+    --attn-soft: light-dark(oklch(0.78 0.16 80 / 0.24), oklch(0.86 0.15 85 / 0.16));
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --dot: light-dark(oklch(0.3 0.08 265 / 0.2), oklch(0.82 0.06 250 / 0.2));
+    --wire: light-dark(oklch(0.3 0.06 272 / 0.75), oklch(0.9 0.03 275 / 0.75));
+    /* Proposed: one colour per agent on a canvas, clear of the status hues (green, amber, red) and the selection accent. */
+    --agent-1: light-dark(oklch(0.55 0.12 220), oklch(0.8 0.12 210));
+    --agent-2: light-dark(oklch(0.57 0.2 355), oklch(0.78 0.15 350));
+    --agent-3: light-dark(oklch(0.52 0.2 318), oklch(0.78 0.15 318));
+    --agent-ink: light-dark(oklch(1 0 0), oklch(0.17 0.06 280));
+    /* Proposed: object colours for stickies and sections. Paper stays light in both modes. */
+    --note-yellow: light-dark(oklch(0.94 0.11 98), oklch(0.9 0.115 98));
+    --note-blue: light-dark(oklch(0.91 0.06 240), oklch(0.86 0.075 240));
+    --note-green: light-dark(oklch(0.92 0.09 150), oklch(0.87 0.1 150));
+    --note-pink: light-dark(oklch(0.92 0.06 350), oklch(0.87 0.075 350));
+    --note-ink: oklch(0.24 0.05 280);
+  }
+  /* Vanilla look: the neutral :root / .dark palette. Selection is the foreground, as --sp-accent is there. */
+  :root[data-look="vanilla"] {
+    --bg: light-dark(oklch(0.985 0.003 250), oklch(0.13 0.015 260));
+    --fg: light-dark(oklch(0.16 0.015 260), oklch(0.97 0.005 250));
+    --card: light-dark(oklch(1 0 0), oklch(0.17 0.015 260));
+    --popover: light-dark(oklch(1 0 0), oklch(0.17 0.015 260));
+    --muted: light-dark(oklch(0.95 0.004 250), oklch(0.24 0.015 260));
+    --muted-fg: light-dark(oklch(0.45 0.02 255), oklch(0.72 0.02 255));
+    --accent-bg: light-dark(oklch(0.95 0.004 250), oklch(0.24 0.015 260));
+    --border: light-dark(oklch(0.2 0.02 260 / 0.14), oklch(1 0 0 / 0.13));
+    --primary: light-dark(oklch(0.16 0.015 260), oklch(0.97 0.005 250));
+    --primary-fg: light-dark(oklch(0.985 0 0), oklch(0.13 0.015 260));
+    --sidebar: light-dark(oklch(0.97 0.004 250), oklch(0.11 0.014 260));
+    --rule: var(--border);
+    --meta: var(--muted-fg);
+    --sel: var(--fg);
+    --dot: light-dark(oklch(0.2 0.02 260 / 0.17), oklch(1 0 0 / 0.15));
+    --wire: light-dark(oklch(0.2 0.02 260 / 0.7), oklch(1 0 0 / 0.7));
+    --agent-ink: light-dark(oklch(1 0 0), oklch(0.13 0.015 260));
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  html { overflow: hidden; background: var(--bg); }
+  body { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--fg); font: 400 13px/1.4 "Geist", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .mono { font-family: "Geist Mono", ui-monospace, monospace; }
+  .eyebrow { font: 500 11px/14px "Geist Mono", ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; color: var(--meta); }
+
+  /* ── Mock controls: not part of the product. */
+  .mockbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 5px 12px; border-bottom: 1px solid var(--border); background: var(--bg); }
+  .mockbar .seg { display: flex; align-items: center; gap: 4px; }
+  .mockbar .seg > span { margin-right: 2px; font-size: 12px; color: var(--muted-fg); }
+  .mockbar .gap { width: 6px; }
+  .mockbar .seg button { padding: 3px 10px; border: 1px solid var(--border); border-radius: 7px; font-size: 12px; color: var(--muted-fg); }
+  .mockbar .seg button[aria-pressed="true"] { background: var(--accent-bg); color: var(--fg); }
+  .mockbar .grow { flex: 1; }
+  .mockbar .plain { font-size: 12px; color: var(--muted-fg); padding: 3px 8px; border: 1px solid var(--border); border-radius: 7px; }
+
+  /* ── App shell: the sidebar's icon rail, then the canvas pane on the sky. */
+  .app { flex: 1; min-height: 0; display: flex; background: linear-gradient(var(--sky-top), var(--sky-bot)); }
+  .rail { flex: none; width: 52px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0; background: var(--sidebar); border-right: 1px solid var(--border); color: var(--muted-fg); }
+  .rail span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; }
+  .rail span.on { background: color-mix(in oklch, var(--sel) 16%, transparent); color: var(--fg); }
+  .rail .sp { flex: 1; }
+  .pane { position: relative; flex: 1; min-width: 0; overflow: hidden; touch-action: none; cursor: default; --zoom: 1; --px: 0px; --py: 0px; --grid: 28px; }
+  .pane.panning { cursor: grabbing; }
+  .dots { position: absolute; inset: 0; background-image: radial-gradient(circle, var(--dot) 1.1px, transparent 1.4px); background-size: var(--grid) var(--grid); background-position: var(--px) var(--py); }
+  .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: translate(var(--px), var(--py)) scale(var(--zoom)); transition: opacity 320ms var(--ease); }
+  .world.fade { opacity: 0; }
+  .world.still, .world.still * { transition: none !important; }
+  /* Chrome inside the world that keeps its size on screen, as the app does with calc(Npx / var(--canvas-zoom)). */
+  .k { transform: scale(calc(1 / var(--zoom))); transform-origin: 0 0; }
+
+  /* ── Objects */
+  .section { position: absolute; border-radius: 18px; border: 1.5px solid color-mix(in oklch, var(--sc, var(--muted-fg)) 45%, transparent); background: color-mix(in oklch, var(--sc, var(--muted-fg)) 7%, transparent); }
+  .section > header { position: absolute; left: 6px; bottom: 100%; margin-bottom: 8px; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; font: 600 16px/20px "Geist", system-ui, sans-serif; letter-spacing: -0.011em; }
+  .section > header small { font: 500 11px/14px "Geist Mono", ui-monospace, monospace; color: var(--meta); }
+  .section.new { --sc: var(--agent-1); }
+  .text { position: absolute; z-index: 3; padding: 5px 8px; border-radius: 7px; white-space: nowrap; font: 400 16px/1.4 "Geist", system-ui, sans-serif; letter-spacing: -0.006em; transition: left 780ms var(--ease), top 780ms var(--ease), background-color 180ms var(--ease), box-shadow 180ms var(--ease); }
+  .text.held { z-index: 20; background: color-mix(in oklch, var(--agent-1) 14%, var(--bg)); box-shadow: 0 0 0 calc(2px / var(--zoom)) var(--agent-1), 0 14px 22px -14px oklch(0 0 0 / 0.6); }
+  .text.sel, .text.you { box-shadow: 0 0 0 calc(1.5px / var(--zoom)) var(--sel); }
+  .text.you { min-width: 12px; min-height: 32px; }
+  .text.you span::after { content: ""; display: inline-block; width: 1.5px; height: 18px; margin-left: 1px; vertical-align: -3px; background: var(--fg); animation: blink 1.1s steps(1) infinite; }
+  .sticky { position: absolute; z-index: 3; width: 112px; height: 112px; padding: 10px; border-radius: 5px; background: var(--note, var(--note-yellow)); color: var(--note-ink); font: 500 13px/1.28 "Geist", system-ui, sans-serif; letter-spacing: -0.005em; box-shadow: 0 1px 0 oklch(0 0 0 / 0.1), 0 8px 14px -10px oklch(0 0 0 / 0.55); transition: left 780ms var(--ease), top 780ms var(--ease), scale 180ms var(--ease), box-shadow 180ms var(--ease); }
+  .sticky.held { z-index: 20; scale: 1.05; box-shadow: 0 0 0 calc(2px / var(--zoom)) var(--agent-1), 0 18px 24px -12px oklch(0 0 0 / 0.6); }
+  .sticky.sel { box-shadow: 0 0 0 calc(2px / var(--zoom)) var(--sel), 0 8px 14px -10px oklch(0 0 0 / 0.55); }
+  .shape { position: absolute; z-index: 2; display: grid; place-items: center; padding: 0 10px; text-align: center; border-radius: 12px; border: 1.5px solid var(--wire); background: var(--card); font: 500 14px/1.2 "Geist", system-ui, sans-serif; transition: opacity 260ms var(--ease), scale 260ms var(--ease); }
+  .shape.dia { border: 0; background: none; padding: 0; }
+  .shape.dia svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .shape.dia polygon { fill: var(--card); stroke: var(--wire); stroke-width: 1.5; }
+  .shape.dia b { position: relative; font-weight: 500; }
+  .shape.off { opacity: 0; scale: 0.94; }
+  .label { position: absolute; z-index: 2; font: 600 18px/22px "Geist", system-ui, sans-serif; letter-spacing: -0.015em; white-space: nowrap; }
+  .wires { position: absolute; left: 0; top: 0; z-index: 1; overflow: visible; pointer-events: none; }
+  .wires path { fill: none; stroke: var(--wire); stroke-width: 1.6; stroke-linecap: round; }
+  .wires path.live { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 620ms var(--ease); }
+  .wires path.live.on { stroke-dashoffset: 0; }
+  .wires path.live.tip { marker-end: url(#arr); }
+  .wires marker path { stroke-width: 1.4; }
+  .wlabel { position: absolute; z-index: 2; translate: -50% -50%; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); font: 500 11px/16px "Geist Mono", ui-monospace, monospace; color: var(--muted-fg); transition: opacity 240ms var(--ease); }
+  .wlabel.off { opacity: 0; }
+  .doc { position: absolute; z-index: 2; padding: 5px 8px; }
+  .doc h4 { margin: 4px 0 8px; font: 600 18px/24px "Geist", system-ui, sans-serif; letter-spacing: -0.014em; }
+  .doc ul { margin: 0; padding-left: 20px; font-size: 16px; line-height: 1.5; }
+  .doc li { transition: opacity 320ms var(--ease); }
+  .doc li.off { opacity: 0; }
+
+  /* ── Agents: claimed areas, ghosts, cursors, the review bar and a question asked in place. */
+  .area { position: absolute; z-index: 0; border-radius: 26px; border: calc(1.25px / var(--zoom)) dashed color-mix(in oklch, var(--c) 70%, transparent); pointer-events: none; transition: opacity 320ms var(--ease); }
+  .area > .k { position: absolute; left: 22px; top: 0; }
+  .area .tab { translate: 0 -50%; display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 9px; border-radius: 999px; background: var(--bg); border: 1px solid color-mix(in oklch, var(--c) 55%, transparent); color: var(--fg); font-size: 12px; line-height: 16px; white-space: nowrap; }
+  .area .tab svg { width: 11px; height: 11px; fill: var(--c); }
+  .area .tab b { font-weight: 600; }
+  .area .tab span { color: var(--muted-fg); }
+  .ghost { position: absolute; z-index: 2; border-radius: 12px; border: calc(1.5px / var(--zoom)) dashed var(--c); background: color-mix(in oklch, var(--c) 12%, transparent); opacity: 0; transition: opacity 220ms var(--ease); }
+  .ghost.on { opacity: 1; }
+  .ghost::after { content: ""; position: absolute; left: 50%; top: 50%; width: 26px; height: 5px; translate: -50% -50%; border-radius: 3px; background: radial-gradient(circle, var(--c) 2.2px, transparent 2.6px) 0 0 / 10px 5px repeat-x; animation: dots 900ms steps(3) infinite; }
+  @keyframes dots { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 -34% 0 0); } }
+  .cursor { position: absolute; left: 0; top: 0; z-index: 50; pointer-events: none; transition: transform 760ms var(--ease), opacity 400ms var(--ease); }
+  .cursor svg.arrow { display: block; width: 19px; height: 21px; filter: drop-shadow(0 1px 2px oklch(0 0 0 / 0.35)); }
+  .cursor svg.arrow path { fill: var(--c); stroke: var(--bg); stroke-width: 1.3; stroke-linejoin: round; }
+  .cursor .tag { position: absolute; left: 13px; top: 17px; display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px 3px 7px; border-radius: 4px 12px 12px 12px; background: var(--c); color: var(--agent-ink); font: 600 12px/16px "Geist", system-ui, sans-serif; white-space: nowrap; box-shadow: 0 2px 8px -2px oklch(0 0 0 / 0.4); }
+  .cursor .tag svg { width: 11px; height: 11px; fill: currentColor; }
+  .cursor .tag i { font-style: normal; font-weight: 400; opacity: 0.88; }
+  .cursor.attn .tag { background: var(--attn); color: oklch(0.2 0.05 70); }
+  .cursor.attn .tag i { font: 500 11px/16px "Geist Mono", ui-monospace, monospace; letter-spacing: 0.06em; opacity: 1; }
+  .cursor.gone { opacity: 0; }
+  .review, .bubble, .ask { position: absolute; z-index: 60; }
+  .panel { background: color-mix(in oklch, var(--popover) 92%, transparent); border: 1px solid var(--rule); border-radius: 14px; -webkit-backdrop-filter: blur(20px) saturate(140%); backdrop-filter: blur(20px) saturate(140%); box-shadow: 0 1px 2px oklch(0 0 0 / 0.3), 0 14px 30px -18px oklch(0 0 0 / 0.6); }
+  /* Sits on the bottom edge of its turn's area, as the tab sits on the top edge. */
+  .review > .k > .panel { translate: 0 -50%; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; white-space: nowrap; border-radius: 999px; }
+  .review svg.sp { width: 12px; height: 12px; fill: var(--agent-1); }
+  .review .what { color: var(--muted-fg); }
+  .review .x { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--muted-fg); }
+  .review .x .i { width: 14px; height: 14px; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .btn.primary { background: var(--primary); color: var(--primary-fg); border-color: transparent; }
+  .bubble { left: 13px; top: 48px; }
+  .bubble > .panel { width: 290px; padding: 12px 14px; border-color: var(--attn); box-shadow: 0 0 0 3px var(--attn-soft), 0 14px 30px -18px oklch(0 0 0 / 0.6); }
+  .bubble p { margin: 4px 0 10px; font-size: 14px; line-height: 1.4; }
+  .bubble .row { display: flex; gap: 6px; }
+  .bubble .eyebrow { color: var(--attn-ink); }
+  .review, .bubble { transition: opacity 320ms var(--ease), translate 320ms var(--ease); }
+  .hide { opacity: 0; translate: 0 6px; pointer-events: none; }
+
+  /* ── Scene 2: your selection and the ask bar under it. */
+  .selbox { position: absolute; z-index: 30; border: calc(1.5px / var(--zoom)) solid var(--sel); background: color-mix(in oklch, var(--sel) 6%, transparent); pointer-events: none; }
+  .selbox i { position: absolute; width: calc(9px / var(--zoom)); height: calc(9px / var(--zoom)); margin: calc(-5px / var(--zoom)); background: var(--bg); border: calc(1.5px / var(--zoom)) solid var(--sel); border-radius: calc(2px / var(--zoom)); }
+  .ask > .k { transform: scale(calc(1 / var(--zoom))) translateX(-50%); }
+  .ask > .k > .panel { width: 452px; padding: 10px; border-radius: 16px; }
+  .ask .line { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 8px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); }
+  .ask .count { flex: none; padding: 1px 8px; border-radius: 999px; background: color-mix(in oklch, var(--sel) 16%, transparent); font-size: 12px; font-weight: 500; }
+  .ask .typed { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ask .typed::after { content: ""; display: inline-block; width: 1.5px; height: 15px; margin-left: 1px; vertical-align: -2px; background: var(--fg); animation: blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .ask .who { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; margin-left: auto; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); font-size: 12px; font-weight: 500; }
+  .ask .who svg { width: 11px; height: 11px; }
+  .ask .who .sp { fill: var(--agent-1); stroke: none; }
+  .ask kbd { font: 500 11px/14px "Geist Mono", ui-monospace, monospace; padding: 1px 5px; border-radius: 5px; border: 1px solid var(--border); color: var(--muted-fg); }
+  .ask .verbs { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+  .ask .verbs > span { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; color: var(--muted-fg); }
+  body[data-scene="1"] .s2, body[data-scene="2"] .s1 { display: none !important; }
+
+  /* ── Floating chrome: title, roster, dock, zoom. */
+  .ui { position: absolute; z-index: 80; }
+  .title { left: 12px; top: 12px; display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 10px 0 11px; font-size: 14px; font-weight: 600; letter-spacing: -0.011em; }
+  .title .i:last-child { width: 14px; height: 14px; color: var(--muted-fg); }
+  .roster { right: 12px; top: 12px; display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 9px 0 7px; }
+  .av { position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--c); background: color-mix(in oklch, var(--c) 20%, var(--card)); font-size: 11px; font-weight: 600; }
+  .av::after { content: ""; position: absolute; right: -5px; bottom: -5px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--bg); background: var(--run); }
+  .av[data-s="run"]::after { animation: pulse 2.4s var(--ease) infinite; }
+  .av[data-s="attn"]::after { content: "!"; display: grid; place-items: center; width: 15px; height: 15px; right: -6px; bottom: -6px; background: var(--attn); color: oklch(0.2 0.05 70); font: 700 9px/1 "Geist Mono", ui-monospace, monospace; }
+  .av[data-s="done"]::after { background: var(--bg); box-shadow: inset 0 0 0 2px var(--run); }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 var(--run); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+  .roster .add { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1px dashed var(--rule); color: var(--muted-fg); }
+  .roster .add .i { width: 14px; height: 14px; }
+  .rosterpop { right: 12px; top: 62px; width: 316px; padding: 12px 6px 6px; }
+  .rosterpop > .eyebrow { padding: 0 8px 6px; }
+  .who-row { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: 10px; }
+  .who-row + .who-row { border-top: 1px solid var(--border); border-radius: 0; }
+  .who-row .name { font-size: 13px; font-weight: 600; }
+  .who-row .name span { font-weight: 400; color: var(--muted-fg); }
+  .who-row .doing { grid-column: 2 / 4; font-size: 12px; line-height: 1.35; color: var(--muted-fg); }
+  .who-row .acts { grid-column: 2 / 4; display: flex; gap: 6px; margin-top: 6px; }
+  .who-row .btn { height: 24px; padding: 0 10px; }
+  .badge { font: 500 11px/14px "Geist Mono", ui-monospace, monospace; letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px currentColor; white-space: nowrap; }
+  .badge.run { color: var(--run); } .badge.attn { color: var(--attn-ink); } .badge.ok { color: var(--run); }
+  .rosterpop footer { margin-top: 4px; padding: 8px; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.4; color: var(--muted-fg); }
+  .dock { left: 50%; bottom: 14px; translate: -50% 0; display: flex; align-items: center; gap: 2px; padding: 5px; }
+  .tool { display: grid; justify-items: center; gap: 1px; width: 38px; padding: 5px 0 3px; border-radius: 9px; color: var(--muted-fg); }
+  .tool small { font: 500 11px/12px "Geist Mono", ui-monospace, monospace; }
+  .tool.on { background: color-mix(in oklch, var(--sel) 18%, transparent); color: var(--fg); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.14); }
+  .tool .note { width: 18px; height: 18px; border-radius: 3px 3px 6px 3px; background: var(--note-yellow); box-shadow: inset 0 0 0 1px oklch(0.3 0.06 98 / 0.35); }
+  .dock hr { width: 1px; height: 26px; margin: 0 4px; border: 0; background: var(--border); }
+  .dock .askbtn { display: inline-flex; align-items: center; gap: 6px; height: 36px; margin-left: 2px; padding: 0 12px 0 10px; border-radius: 10px; background: var(--primary); color: var(--primary-fg); font-size: 13px; font-weight: 500; }
+  .dock .askbtn svg { width: 13px; height: 13px; fill: currentColor; }
+  .dock .askbtn kbd { font: 500 11px/14px "Geist Mono", ui-monospace, monospace; opacity: 0.8; }
+  .corner { bottom: 14px; display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 4px; color: var(--muted-fg); }
+  .corner.left { left: 12px; } .corner.right { right: 12px; }
+  .corner button, .corner span.ib { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; }
+  .corner .i { width: 15px; height: 15px; }
+  .corner .pct { min-width: 44px; text-align: center; font: 500 12px/1 "Geist Mono", ui-monospace, monospace; color: var(--fg); font-variant-numeric: tabular-nums; }
+
+  /* ── Vanilla: the window's top bar, the full sidebar, flat surfaces and opaque bordered cards. No sky, no glass. */
+  .topbar, .side { display: none; }
+  :root[data-look="vanilla"] .topbar { flex: none; display: grid; grid-template-columns: 1fr minmax(0, 28rem) 1fr; align-items: center; gap: 16px; height: 48px; padding: 0 16px; background: var(--sidebar); border-bottom: 1px solid var(--border); }
+  .topbar .word { font: 600 16px/1 "Geist", system-ui, sans-serif; letter-spacing: -0.02em; }
+  .topbar .field { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); font-size: 13px; color: var(--muted-fg); }
+  .topbar .field .i { width: 15px; height: 15px; }
+  .topbar .field kbd { margin-left: auto; font: 500 11px/14px "Geist Mono", ui-monospace, monospace; padding: 1px 5px; border-radius: 5px; border: 1px solid var(--border); }
+  .topbar .relay { justify-self: end; width: 220px; }
+  :root[data-look="vanilla"] .rail { display: none; }
+  :root[data-look="vanilla"] .side { flex: none; display: flex; flex-direction: column; gap: 2px; width: 236px; padding: 8px; background: var(--sidebar); border-right: 1px solid var(--border); font-size: 13px; }
+  .side .i { width: 16px; height: 16px; color: var(--muted-fg); }
+  .side .back { display: flex; align-items: center; gap: 4px; padding: 4px; font-size: 12px; color: var(--muted-fg); }
+  .side .back .i { width: 14px; height: 14px; }
+  .side .row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; border-radius: 6px; font-weight: 500; white-space: nowrap; }
+  .side .row b { font-size: 14px; font-weight: 600; }
+  .side .row .n { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--muted-fg); font-variant-numeric: tabular-nums; }
+  .side .row .flag { margin-left: auto; padding: 0 4px; border-radius: 3px; background: var(--attn-soft); color: var(--attn-ink); font: 500 11px/18px "Geist Mono", ui-monospace, monospace; }
+  .side .row .end { margin-left: auto; }
+  .side .row.sub { padding-left: 32px; font-weight: 400; }
+  .side .row.sub.quiet { color: var(--muted-fg); }
+  .side .row.sub .i { width: 14px; height: 14px; }
+  .side .row.ws { padding-left: 4px; gap: 6px; }
+  .side .row.ws .i { width: 14px; height: 14px; }
+  .side .row.on { background: color-mix(in oklch, var(--muted-fg) 15%, transparent); box-shadow: inset 0 0 0 1px var(--muted-fg); }
+  .side .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted-fg); opacity: 0.5; }
+  .side .dot.run { background: var(--run); opacity: 1; }
+  .side .dot.attn { margin-left: auto; width: 7px; height: 7px; background: var(--attn); opacity: 1; }
+  .side .head { display: flex; align-items: center; justify-content: space-between; padding: 12px 6px 4px 8px; font-size: 12px; font-weight: 500; color: var(--muted-fg); }
+  .side .head .i { width: 14px; height: 14px; }
+  .side .sp { flex: 1; }
+  .side .foot { display: flex; align-items: center; gap: 8px; margin: 0 -8px -8px; padding: 10px 14px; border-top: 1px solid var(--border); font-size: 12px; font-weight: 500; }
+  :root[data-look="vanilla"] .app { background: color-mix(in oklch, var(--muted) 30%, var(--bg)); }
+  :root[data-look="vanilla"] .panel { background: var(--card); border: 1px solid var(--border); border-radius: 8px; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 1px 2px oklch(0 0 0 / 0.08), 0 8px 20px -12px oklch(0 0 0 / 0.35); }
+  :root[data-look="vanilla"] .review > .k > .panel { border-radius: 8px; padding: 5px 5px 5px 12px; }
+  :root[data-look="vanilla"] .ask > .k > .panel { border-radius: 10px; }
+  :root[data-look="vanilla"] .ask .line { border-radius: 6px; }
+  :root[data-look="vanilla"] .bubble > .panel { border-color: var(--attn); box-shadow: 0 0 0 3px var(--attn-soft), 0 8px 20px -12px oklch(0 0 0 / 0.35); }
+  :root[data-look="vanilla"] .btn, :root[data-look="vanilla"] .tool, :root[data-look="vanilla"] .dock .askbtn, :root[data-look="vanilla"] .ask .who { border-radius: 6px; }
+  :root[data-look="vanilla"] .ask .verbs > span, :root[data-look="vanilla"] .ask .count, :root[data-look="vanilla"] .area .tab { border-radius: 6px; }
+  :root[data-look="vanilla"] .section { border-radius: 10px; }
+  :root[data-look="vanilla"] .area { border-radius: 16px; }
+  :root[data-look="vanilla"] .tool.on { box-shadow: none; }
+  :root[data-look="vanilla"] .eyebrow { font-family: "Geist", system-ui, sans-serif; letter-spacing: 0.04em; }
+  :root[data-look="vanilla"] .badge { font-family: "Geist", system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
+  /* Vanilla has no decorative motion: the running pulse and the ghost's dots hold still. */
+  :root[data-look="vanilla"] .av[data-s="run"]::after, :root[data-look="vanilla"] .ghost::after { animation: none; }
+
+  @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body data-scene="1">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 1.5 14 10l8.5 2-8.5 2-2 8.5-2-8.5-8.5-2L10 10z"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><path d="M5 3.5 19.5 10l-6.3 2.3L10.8 19z"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol>
+  <symbol id="i-shape" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="2"/><circle cx="15.5" cy="15.5" r="5.5"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3"/><path d="M12 4v16"/><path d="M9 20h6"/></symbol>
+  <symbol id="i-wire" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M7.5 18H10a3 3 0 0 0 3-3V9a3 3 0 0 1 3-3h.5"/></symbol>
+  <symbol id="i-draw" viewBox="0 0 24 24"><path d="M21.17 6.81a2.82 2.82 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.36-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></symbol>
+  <symbol id="i-frame" viewBox="0 0 24 24"><path d="M2 6h20M2 18h20M6 2v20M18 2v20"/></symbol>
+  <symbol id="i-comment" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><path d="m3 7 2 2 4-4"/><path d="m3 17 2 2 4-4"/><path d="M13 7h8M13 17h8"/></symbol>
+  <symbol id="i-vault" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3.4 2.88" stroke-width="3.2"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+</svg>
+
+<div class="mockbar">
+  <span class="eyebrow">Mock</span>
+  <div class="seg" role="group" aria-label="Scene">
+    <button data-scene="1" aria-pressed="true">1 <span class="cap">· Agents at work</span></button>
+    <button data-scene="2" aria-pressed="false">2 <span class="cap">· Ask a selection</span></button>
+  </div>
+  <button class="plain s1" id="replay">Replay</button>
+  <span class="grow"></span>
+  <div class="seg" role="group" aria-label="Look">
+    <span>Look</span>
+    <button data-look-set="solar">Solar</button>
+    <button data-look-set="vanilla">Vanilla</button>
+  </div>
+  <span class="gap"></span>
+  <div class="seg" role="group" aria-label="Appearance">
+    <button data-theme-set="dark">Dark</button>
+    <button data-theme-set="light">Light</button>
+  </div>
+</div>
+
+<!-- Vanilla's bar across the top of the window: the logo, Search and Relay. -->
+<header class="topbar" aria-hidden="true">
+  <span class="word">Thunk</span>
+  <span class="field"><svg class="i"><use href="#i-search"/></svg>Search<kbd>⌘K</kbd></span>
+  <span class="field relay">Relay a thought…</span>
+</header>
+
+<div class="app">
+  <nav class="rail" aria-hidden="true">
+    <span><svg class="i"><use href="#i-search"/></svg></span>
+    <span><svg class="i"><use href="#i-inbox"/></svg></span>
+    <span><svg class="i"><use href="#i-book"/></svg></span>
+    <span class="on"><svg class="i"><use href="#i-shape"/></svg></span>
+    <span class="sp"></span>
+    <span><svg class="i"><use href="#i-sliders"/></svg></span>
+  </nav>
+  <!-- Vanilla's sidebar at the project level: its sections, its workspaces with their sessions, then its canvases. -->
+  <nav class="side" aria-hidden="true">
+    <div class="back"><svg class="i"><use href="#i-left"/></svg>All projects</div>
+    <div class="row"><svg class="i"><use href="#i-folder"/></svg><b>thunk</b><svg class="i end"><use href="#i-plus"/></svg></div>
+    <div class="row"><svg class="i"><use href="#i-inbox"/></svg>Inbox<span class="flag">! 1</span></div>
+    <div class="row"><svg class="i"><use href="#i-tasks"/></svg>Tasks<span class="n">4</span></div>
+    <div class="row"><svg class="i"><use href="#i-book"/></svg>Notes<span class="n">12</span></div>
+    <div class="row"><svg class="i"><use href="#i-vault"/></svg>Vault</div>
+    <div class="row"><svg class="i"><use href="#i-repeat"/></svg>Routines</div>
+    <div class="row"><svg class="i"><use href="#i-sliders"/></svg>Settings</div>
+    <div class="head">Workspaces<svg class="i"><use href="#i-plus"/></svg></div>
+    <div class="row ws"><svg class="i"><use href="#i-down"/></svg><svg class="i"><use href="#i-home"/></svg>main<span class="n">2</span></div>
+    <div class="row sub"><i class="dot run"></i>Intro copy</div>
+    <div class="row sub quiet"><i class="dot"></i>Hint wording</div>
+    <div class="row ws"><svg class="i"><use href="#i-right"/></svg><svg class="i"><use href="#i-branch"/></svg>empty-states<span class="n">1</span></div>
+    <div class="row sub"><svg class="i"><use href="#i-shape"/></svg>Canvas</div>
+    <div class="row sub on"><svg class="i"><use href="#i-shape"/></svg>Onboarding ideas<i class="dot attn"></i></div>
+    <span class="sp"></span>
+    <div class="foot"><svg class="i"><use href="#i-gear"/></svg>Settings<svg class="i end" style="margin-left:auto"><use href="#i-panel"/></svg></div>
+  </nav>
+
+  <main class="pane" id="pane" aria-label="Canvas mock">
+    <div class="dots"></div>
+
+    <div class="world still" id="world">
+      <!-- Claimed areas: where each agent's turn puts its work. -->
+      <div class="area" style="--c:var(--agent-1); left:536px; top:-60px; width:1070px; height:344px">
+        <div class="k"><span class="tab"><svg><use href="#i-spark"/></svg><b>Claude</b><span>“Group these by theme”</span></span></div>
+      </div>
+      <div class="area" style="--c:var(--agent-2); left:536px; top:356px; width:1070px; height:236px">
+        <div class="k"><span class="tab"><svg><use href="#i-spark"/></svg><b>Codex</b><span>“Draw the first-run flow”</span></span></div>
+      </div>
+
+      <!-- Sections -->
+      <section class="section" style="left:0; top:0; width:464px; height:244px"><header>Raw ideas <small id="nPile">6</small></header></section>
+      <section class="section new" style="left:560px; top:0; width:330px; height:244px"><header>First run <small id="nT1">2</small></header></section>
+      <section class="section new" style="left:906px; top:0; width:330px; height:244px"><header>Empty states <small id="nT2">1</small></header></section>
+      <section class="section new" style="left:1252px; top:0; width:330px; height:244px"><header><span id="t3">Words</span> <small id="nT3">1</small></header></section>
+
+      <!-- Open text cards, the default object: the six things in Raw ideas are yours, one of them a sticky. Three get sorted in scene 1. -->
+      <div class="text" id="sF" style="left:22px; top:22px">Empty Canvas: click anywhere to write</div>
+      <div class="text" id="sC" style="left:34px; top:66px">Replay the intro from Settings</div>
+      <div class="text" id="sE" style="left:30px; top:154px">Hint the first time an agent parks</div>
+      <div class="text" id="sA">Skip on every step</div>
+      <div class="text" id="sB">Empty Inbox says what lands there</div>
+      <div class="sticky" id="sD" style="--note:var(--note-pink)">One glossary: project, workspace, session</div>
+      <div class="text" style="left:580px; top:24px">Space and Plain, side by side</div>
+      <div class="text" style="left:580px; top:66px">Point at a repo or start empty</div>
+      <div class="text" style="left:926px; top:24px">Empty Vault: drop a file</div>
+      <div class="text" style="left:1272px; top:24px">Chief and worker, explained once</div>
+      <!-- You, typing a new thought where you clicked, while the agents work. -->
+      <div class="text you s1" style="left:22px; top:274px"><span id="youText"></span></div>
+
+      <!-- A flow Codex is drawing: shapes joined by connectors. -->
+      <div class="label" style="left:562px; top:382px">First-run flow</div>
+      <svg class="wires" width="1" height="1" aria-hidden="true">
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M2 1.5 8.5 5 2 8.5"/></marker></defs>
+        <path d="M710 484H758" marker-end="url(#arr)"/>
+        <path d="M910 484H958" marker-end="url(#arr)"/>
+        <path id="e34" class="live" pathLength="1" d="M1120 484C1162 484 1146 438 1188 438"/>
+        <path id="e35" class="live" pathLength="1" d="M1120 484C1162 484 1146 538 1188 538"/>
+      </svg>
+      <div class="shape" style="left:560px; top:456px; width:150px; height:56px">Open Thunk</div>
+      <div class="shape" style="left:760px; top:456px; width:150px; height:56px">Pick a look</div>
+      <div class="shape dia" style="left:960px; top:434px; width:160px; height:100px"><svg viewBox="0 0 160 100" preserveAspectRatio="none"><polygon points="80,1 159,50 80,99 1,50"/></svg><b>Has a repo?</b></div>
+      <div class="ghost" id="g4" style="--c:var(--agent-2); left:1190px; top:410px; width:170px; height:56px"></div>
+      <div class="ghost" id="g5" style="--c:var(--agent-2); left:1190px; top:510px; width:170px; height:56px"></div>
+      <div class="shape off" id="n4" style="left:1190px; top:410px; width:170px; height:56px">Add first project</div>
+      <div class="shape off" id="n5" style="left:1190px; top:510px; width:170px; height:56px">Start empty</div>
+      <span class="wlabel off" id="l34" style="left:1154px; top:453px">yes</span>
+      <span class="wlabel off" id="l35" style="left:1154px; top:517px">no</span>
+
+      <!-- A text card a scout writes from a file in the repo. -->
+      <article class="doc" style="left:14px; top:372px; width:446px">
+        <div class="eyebrow">From plans/onboarding-plan.md</div>
+        <h4>What the plan already commits to</h4>
+        <ul>
+          <li class="off" id="b1">A short intro that can be skipped and replayed.</li>
+          <li class="off" id="b2">Empty states that say what each area is for.</li>
+          <li class="off" id="b3">One-time hints at the first real decisions.</li>
+        </ul>
+      </article>
+
+      <!-- Scene 2: your selection, and the ask bar under it. -->
+      <div class="selbox s2" id="selbox"><i style="left:0;top:0"></i><i style="left:100%;top:0"></i><i style="left:0;top:100%"></i><i style="left:100%;top:100%"></i></div>
+      <div class="ask s2" id="ask"><div class="k"><div class="panel">
+        <div class="line">
+          <span class="count">3 cards</span>
+          <span class="typed">Which of these should ship first?</span>
+          <kbd>↵</kbd>
+        </div>
+        <div class="verbs">
+          <span>Cluster</span><span>Summarize</span><span>Turn into a flow</span>
+          <b class="who"><svg class="sp"><use href="#i-spark"/></svg>New agent · Claude<svg class="i"><use href="#i-down"/></svg></b>
+        </div>
+      </div></div></div>
+
+      <!-- Review of a finished turn, hung under its area. -->
+      <div class="review hide" id="review" style="left:560px; top:284px"><div class="k"><div class="panel">
+        <svg class="sp"><use href="#i-spark"/></svg><b>Claude</b><span class="what">made 3 sections · moved 3 cards</span>
+        <span class="btn">Undo turn</span><span class="x" title="Dismiss"><svg class="i"><use href="#i-x"/></svg></span>
+      </div></div></div>
+
+      <!-- Agent cursors -->
+      <div class="cursor" id="c1" style="--c:var(--agent-1)"><div class="k"><svg class="arrow" viewBox="0 0 19 21"><path d="M2 1.5v15l4.3-3.7 2.8 6.3 2.6-1.2-2.8-6.1 5.7-.2z"/></svg><span class="tag"><svg><use href="#i-spark"/></svg><b>Claude</b><i></i></span></div></div>
+      <div class="cursor" id="c2" style="--c:var(--agent-2)"><div class="k"><svg class="arrow" viewBox="0 0 19 21"><path d="M2 1.5v15l4.3-3.7 2.8 6.3 2.6-1.2-2.8-6.1 5.7-.2z"/></svg><span class="tag"><svg><use href="#i-spark"/></svg><b>Codex</b><i></i></span></div></div>
+      <div class="cursor" id="c3" style="--c:var(--agent-3)"><div class="k"><svg class="arrow" viewBox="0 0 19 21"><path d="M2 1.5v15l4.3-3.7 2.8 6.3 2.6-1.2-2.8-6.1 5.7-.2z"/></svg><span class="tag"><svg><use href="#i-spark"/></svg><b>Scout</b><i></i></span>
+        <!-- A question, asked where the agent is working. -->
+        <div class="bubble hide s1" id="bubble"><div class="panel">
+          <div class="eyebrow">! Scout asks</div>
+          <p>Should the intro lead with Space or Plain?</p>
+          <div class="row"><span class="btn primary">Space</span><span class="btn">Plain</span><span class="btn">Reply…</span></div>
+        </div></div>
+      </div></div>
+    </div>
+
+    <!-- Floating chrome -->
+    <div class="ui panel title"><svg class="i"><use href="#i-shape"/></svg>Onboarding ideas<svg class="i"><use href="#i-down"/></svg></div>
+
+    <div class="ui panel roster" aria-label="Agents on this canvas">
+      <span class="av" id="a1" data-s="run" style="--c:var(--agent-1)" title="Claude">Cl</span>
+      <span class="av" id="a2" data-s="run" style="--c:var(--agent-2)" title="Codex">Cx</span>
+      <span class="av" id="a3" data-s="run" style="--c:var(--agent-3)" title="Scout">Sc</span>
+      <span class="add" title="Add an agent"><svg class="i"><use href="#i-plus"/></svg></span>
+    </div>
+
+    <div class="ui panel rosterpop s2">
+      <div class="eyebrow">On this canvas</div>
+      <div class="who-row">
+        <span class="av" data-s="done" style="--c:var(--agent-1)">Cl</span>
+        <span class="name">Claude <span>· canvas agent</span></span><span class="badge ok">✓ Done</span>
+        <span class="doing">Grouped Raw ideas into 3 sections.</span>
+        <span class="acts"><span class="btn">Undo turn</span></span>
+      </div>
+      <div class="who-row">
+        <span class="av" data-s="run" style="--c:var(--agent-2)">Cx</span>
+        <span class="name">Codex <span>· canvas agent</span></span><span class="badge run">● Working</span>
+        <span class="doing">Drawing the first-run flow: adding “Start empty”.</span>
+        <span class="acts"><span class="btn">Follow</span><span class="btn">Stop</span></span>
+      </div>
+      <div class="who-row">
+        <span class="av" data-s="attn" style="--c:var(--agent-3)">Sc</span>
+        <span class="name">Scout <span>· from the chief</span></span><span class="badge attn">! Needs you</span>
+        <span class="doing">Asks: should the intro lead with Space or Plain?</span>
+        <span class="acts"><span class="btn primary">Answer</span><span class="btn">Open session</span></span>
+      </div>
+      <footer>Any session that writes to this canvas shows up here: canvas agents, the chief, workers, scouts and chats.</footer>
+    </div>
+
+    <div class="ui panel dock" role="toolbar" aria-label="Tools">
+      <span class="tool on" title="Select and write: click empty canvas to type"><svg class="i"><use href="#i-select"/></svg><small>V</small></span>
+      <span class="tool" title="Hand"><svg class="i"><use href="#i-hand"/></svg><small>H</small></span>
+      <hr>
+      <span class="tool" title="Text"><svg class="i"><use href="#i-text"/></svg><small>T</small></span>
+      <span class="tool" title="Sticky"><span class="note"></span><small>S</small></span>
+      <span class="tool" title="Shape"><svg class="i"><use href="#i-shape"/></svg><small>R</small></span>
+      <span class="tool" title="Connector"><svg class="i"><use href="#i-wire"/></svg><small>L</small></span>
+      <span class="tool" title="Draw"><svg class="i"><use href="#i-draw"/></svg><small>D</small></span>
+      <span class="tool" title="Section"><svg class="i"><use href="#i-frame"/></svg><small>F</small></span>
+      <span class="tool" title="Comment"><svg class="i"><use href="#i-comment"/></svg><small>C</small></span>
+      <span class="tool" title="Image"><svg class="i"><use href="#i-image"/></svg><small>I</small></span>
+      <hr>
+      <span class="askbtn"><svg><use href="#i-spark"/></svg>Ask <kbd>⌘↵</kbd></span>
+    </div>
+
+    <div class="ui panel corner left">
+      <span class="ib" title="Undo"><svg class="i"><use href="#i-undo"/></svg></span>
+      <span class="ib" title="Redo"><svg class="i"><use href="#i-redo"/></svg></span>
+      <span class="ib" title="Shortcuts"><svg class="i"><use href="#i-help"/></svg></span>
+    </div>
+    <div class="ui panel corner right">
+      <button id="zout" aria-label="Zoom out"><svg class="i"><use href="#i-minus"/></svg></button>
+      <span class="pct" id="pct">100%</span>
+      <button id="zin" aria-label="Zoom in"><svg class="i"><use href="#i-plus"/></svg></button>
+      <button id="zfit" aria-label="Fit everything"><svg class="i"><use href="#i-fit"/></svg></button>
+    </div>
+  </main>
+</div>
+
+<script>
+  const $ = (s) => document.querySelector(s);
+  const pane = $("#pane"), world = $("#world");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // ── Viewport: fit the board to the pane; wheel pans, ⌘/ctrl-wheel zooms, dragging the background pans.
+  const view = { x: 0, y: 0, z: 1 };
+  let moved = false;
+  // Below this width the page lays out at it and scales down, so a small embed is a preview of the full layout.
+  const MIN_WIDTH = 1360;
+  let stage = 1;
+  function scale() {
+    stage = Math.min(1, innerWidth / MIN_WIDTH);
+    Object.assign(document.body.style, { width: innerWidth / stage + "px", height: innerHeight / stage + "px", transform: stage < 1 ? `scale(${stage})` : "", transformOrigin: "0 0" });
+  }
+  function apply() {
+    let grid = 28 * view.z;
+    while (grid < 18) grid *= 2;
+    pane.style.setProperty("--zoom", view.z);
+    pane.style.setProperty("--px", view.x + "px");
+    pane.style.setProperty("--py", view.y + "px");
+    pane.style.setProperty("--grid", grid + "px");
+    $("#pct").textContent = Math.round(view.z * 100) + "%";
+  }
+  function fit() {
+    const two = document.body.dataset.scene === "2", r = { width: pane.clientWidth, height: pane.clientHeight };
+    const top = Math.min(66, r.height * 0.12), bottom = Math.min(86, r.height * 0.17);
+    const box = { x: -40, y: -92, w: 1660, h: two ? 700 : 836 };
+    const h = r.height - top - bottom;
+    let left = 16, right = 16, w = 0;
+    const solve = (inset) => {
+      left = 16; right = inset;
+      // In scene 2 the ask bar is centred under the selection, so leave it room on the left.
+      for (let pass = 0; pass < 3; pass++) {
+        w = r.width - left - right;
+        view.z = Math.min(w / box.w, h / box.h, 1.2);
+        if (two) left = Math.max(16, 242 - (askX - box.x) * view.z);
+      }
+      w = r.width - left - right;
+    };
+    // The open roster gets a clear column when there is room. In a narrower pane it lies over the board, as a popover does.
+    solve(two ? 344 : 16);
+    if (two && view.z < 0.62) solve(16);
+    view.x = left + (w - box.w * view.z) / 2 - box.x * view.z;
+    view.y = top + (h - box.h * view.z) / 2 - box.y * view.z;
+    moved = false;
+    apply();
+  }
+  function zoomAt(mx, my, factor) {
+    const next = Math.min(2.5, Math.max(0.15, view.z * factor));
+    view.x = mx - (mx - view.x) * next / view.z;
+    view.y = my - (my - view.y) * next / view.z;
+    view.z = next;
+    moved = true;
+    apply();
+  }
+  pane.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = pane.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) return zoomAt((e.clientX - r.left) / stage, (e.clientY - r.top) / stage, Math.exp(-e.deltaY * 0.0028));
+    view.x -= e.deltaX / stage; view.y -= e.deltaY / stage; moved = true; apply();
+  }, { passive: false });
+  let drag = null;
+  pane.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest(".ui")) return;
+    drag = { x: e.clientX / stage - view.x, y: e.clientY / stage - view.y };
+    pane.setPointerCapture(e.pointerId);
+    pane.classList.add("panning");
+  });
+  pane.addEventListener("pointermove", (e) => { if (!drag) return; view.x = e.clientX / stage - drag.x; view.y = e.clientY / stage - drag.y; moved = true; apply(); });
+  const drop = () => { drag = null; pane.classList.remove("panning"); };
+  pane.addEventListener("pointerup", drop);
+  pane.addEventListener("pointercancel", drop);
+  const centre = () => [pane.clientWidth / 2, pane.clientHeight / 2];
+  $("#zin").onclick = () => zoomAt(...centre(), 1.2);
+  $("#zout").onclick = () => zoomAt(...centre(), 1 / 1.2);
+  $("#zfit").onclick = fit;
+  addEventListener("resize", () => { scale(); if (!moved) fit(); });
+
+  // ── The board's moving parts.
+  const PILE = { sA: [26, 194], sB: [22, 110], sD: [338, 78] };
+  const SLOT = { sA: [580, 108], sB: [926, 66], sD: [1272, 70] };
+  /** Where a cursor holds each card it moves, from the card's corner. */
+  const GRAB = { sA: [96, 22], sB: [170, 22], sD: [72, 70] };
+  const YOU = "Tour the sidebar on first open";
+  /** Scene 2: the centre of the ask bar, which fit() leaves room for. */
+  let askX = 180;
+  const el = (id) => document.getElementById(id);
+  const put = (id, [x, y]) => { el(id).style.left = x + "px"; el(id).style.top = y + "px"; };
+  const cursor = (id, x, y) => { el(id).style.transform = `translate(${x}px, ${y}px)`; };
+  const say = (id, text) => { el(id).querySelector("i").textContent = text; };
+  const status = (n, s) => el("a" + n).dataset.s = s;
+  const count = (id, n) => { el(id).textContent = n; };
+  const on = (id, cls = "on") => el(id).classList.add(cls);
+  const off = (id, cls = "on") => el(id).classList.remove(cls);
+
+  /** Every part at the start of scene 1, with no transition. */
+  function reset() {
+    world.classList.add("still");
+    for (const id in PILE) { put(id, PILE[id]); off(id, "held"); off(id, "sel"); }
+    for (const id of ["sC", "sE", "sF"]) off(id, "sel");
+    for (const id of ["n4", "n5", "l34", "l35", "b1", "b2", "b3"]) on(id, "off");
+    for (const id of ["g4", "g5", "e34", "e35"]) off(id);
+    off("e34", "tip"); off("e35", "tip");
+    on("review", "hide"); on("bubble", "hide");
+    for (const id of ["c1", "c2", "c3"]) { off(id, "gone"); off(id, "attn"); }
+    el("t3").textContent = "Words";
+    count("nPile", 6); count("nT1", 2); count("nT2", 1); count("nT3", 1);
+    el("youText").textContent = "";
+    cursor("c1", 372, 128); say("c1", "reading 6 cards");
+    cursor("c2", 1128, 494); say("c2", "drawing the flow");
+    cursor("c3", 300, 386); say("c3", "reading plans/onboarding-plan.md");
+    status(1, "run"); status(2, "run"); status(3, "run");
+    void world.offsetWidth;
+    world.classList.remove("still");
+  }
+
+  /** Scene 2, and scene 1 under reduced motion: the board once the work has landed. */
+  function settle(two) {
+    world.classList.add("still");
+    for (const id in SLOT) { put(id, SLOT[id]); off(id, "held"); }
+    for (const id of ["sC", "sE", "sF"]) el(id).classList.toggle("sel", two);
+    for (const id of ["n4", "l34", "b1", "b2", "b3"]) off(id, "off");
+    on("e34"); on("e34", "tip");
+    // Codex is still on its second step in scene 2.
+    el("n5").classList.toggle("off", two); el("l35").classList.toggle("off", two);
+    el("g5").classList.toggle("on", two); el("e35").classList.toggle("on", !two); el("e35").classList.toggle("tip", !two);
+    off("g4");
+    off("review", "hide");
+    el("bubble").classList.toggle("hide", two);
+    el("t3").textContent = "Vocabulary";
+    count("nPile", 3); count("nT1", 3); count("nT2", 2); count("nT3", 2);
+    on("c1", "gone");
+    cursor("c2", 1300, 544); say("c2", "adding a step"); el("c2").classList.toggle("gone", !two);
+    cursor("c3", 96, 528); say("c3", "! NEEDS YOU"); on("c3", "attn");
+    status(1, "done"); status(2, two ? "run" : "done"); status(3, "attn");
+    el("youText").textContent = YOU;
+    if (two) select(["sC", "sE", "sF"]);
+    void world.offsetWidth;
+    world.classList.remove("still");
+  }
+
+  /** Scene 2: the selection box around the picked cards, with the ask bar centred under it. */
+  function select(ids) {
+    const boxes = ids.map((id) => el(id)).map((e) => [e.offsetLeft, e.offsetTop, e.offsetLeft + e.offsetWidth, e.offsetTop + e.offsetHeight]);
+    const l = Math.min(...boxes.map((b) => b[0])) - 8, t = Math.min(...boxes.map((b) => b[1])) - 8;
+    const r = Math.max(...boxes.map((b) => b[2])) + 8, b = Math.max(...boxes.map((b) => b[3])) + 8;
+    askX = (l + r) / 2;
+    Object.assign(el("selbox").style, { left: l + "px", top: t + "px", width: r - l + "px", height: b - t + "px" });
+    Object.assign(el("ask").style, { left: askX + "px", top: b + 12 + "px" });
+  }
+
+  // ── Scene 1 on a loop. Each agent runs its own script; cursors only move to something they act on.
+  let run = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function claude(live) {
+    const sort = async (id, group, pile, slot) => {
+      const [x, y] = PILE[id], [tx, ty] = SLOT[id], [gx, gy] = GRAB[id];
+      cursor("c1", x + gx, y + gy); say("c1", "sorting");
+      await sleep(820); if (!live()) return;
+      on(id, "held");
+      await sleep(260); if (!live()) return;
+      put(id, SLOT[id]); cursor("c1", tx + gx, ty + gy); say("c1", "→ " + group);
+      await sleep(840); if (!live()) return;
+      off(id, "held"); count("nPile", pile); count(slot[0], slot[1]);
+      await sleep(380);
+    };
+    await sleep(1700); if (!live()) return;
+    await sort("sA", "First run", 5, ["nT1", 3]); if (!live()) return;
+    await sort("sB", "Empty states", 4, ["nT2", 2]); if (!live()) return;
+    await sort("sD", "Words", 3, ["nT3", 2]); if (!live()) return;
+    cursor("c1", 1306, -20); say("c1", "naming groups");
+    await sleep(900);
+    for (const text of ["V", "Vo", "Voc", "Voca", "Vocab", "Vocabu", "Vocabul", "Vocabula", "Vocabular", "Vocabulary"]) {
+      if (!live()) return;
+      el("t3").textContent = text;
+      await sleep(55);
+    }
+    await sleep(500); if (!live()) return;
+    on("c1", "gone"); status(1, "done");
+    off("review", "hide");
+  }
+  async function codex(live) {
+    const step = async (n, text, x, y) => {
+      cursor("c2", x, y); say("c2", text);
+      await sleep(700); if (!live()) return;
+      on("g" + n);
+      await sleep(1000); if (!live()) return;
+      off("g" + n); off("n" + n, "off"); say("c2", "connecting");
+      await sleep(320); if (!live()) return;
+      on("e3" + n);
+      await sleep(560); if (!live()) return;
+      on("e3" + n, "tip"); off("l3" + n, "off");
+      await sleep(500);
+    };
+    await sleep(3000); if (!live()) return;
+    await step(4, "adding a step", 1300, 444); if (!live()) return;
+    await step(5, "adding a step", 1300, 544); if (!live()) return;
+    on("c2", "gone"); status(2, "done");
+  }
+  async function scout(live) {
+    await sleep(3600); if (!live()) return;
+    say("c3", "writing notes");
+    for (const [i, y] of [[1, 441], [2, 465], [3, 489]]) {
+      cursor("c3", 404, y); off("b" + i, "off");
+      await sleep(950); if (!live()) return;
+    }
+    cursor("c3", 96, 528); say("c3", "! NEEDS YOU"); on("c3", "attn"); status(3, "attn");
+    await sleep(500); if (!live()) return;
+    off("bubble", "hide");
+  }
+  /** You keep writing while they work: a click on empty canvas, then typing. */
+  async function you(live) {
+    await sleep(900);
+    for (let i = 1; i <= YOU.length; i++) {
+      if (!live()) return;
+      el("youText").textContent = YOU.slice(0, i);
+      await sleep(YOU[i - 1] === " " ? 150 : 62);
+    }
+  }
+  async function play() {
+    const me = ++run, live = () => me === run;
+    reset();
+    world.classList.remove("fade");
+    await Promise.all([claude(live), codex(live), scout(live), you(live)]);
+    if (!live()) return;
+    await sleep(4200); if (!live()) return;
+    world.classList.add("fade");
+    await sleep(360);
+    if (live()) play();
+  }
+
+  // ── Mock controls.
+  function scene(n) {
+    document.body.dataset.scene = n;
+    for (const b of document.querySelectorAll("[data-scene].seg button, .seg button[data-scene]")) b.setAttribute("aria-pressed", String(b.dataset.scene === String(n)));
+    run++;
+    world.classList.remove("fade");
+    if (n === 2 || still) settle(n === 2); else play();
+    fit();
+  }
+  for (const b of document.querySelectorAll(".seg button[data-scene]")) b.onclick = () => scene(Number(b.dataset.scene));
+  $("#replay").onclick = () => scene(1);
+  function theme(name) {
+    document.documentElement.dataset.theme = name;
+    for (const b of document.querySelectorAll("[data-theme-set]")) b.setAttribute("aria-pressed", String(b.dataset.themeSet === name));
+  }
+  for (const b of document.querySelectorAll("[data-theme-set]")) b.onclick = () => theme(b.dataset.themeSet);
+  theme(matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  /** The look, Solar or Vanilla: a data attribute the styles read. */
+  function look(name) {
+    document.documentElement.dataset.look = name;
+    for (const b of document.querySelectorAll("[data-look-set]")) b.setAttribute("aria-pressed", String(b.dataset.lookSet === name));
+    if (document.body.dataset.scene === "2") select(["sC", "sE", "sF"]);
+    fit();
+  }
+  for (const b of document.querySelectorAll("[data-look-set]")) b.onclick = () => look(b.dataset.lookSet);
+  addEventListener("keydown", (e) => { if (e.key === "1" || e.key === "2") scene(Number(e.key)); });
+
+  scale();
+  const query = new URLSearchParams(location.search);
+  look(query.get("look") || document.body.dataset.look || "solar");
+  const start = query.get("scene") || location.hash.slice(1);
+  scene(start === "2" ? 2 : Number(document.body.dataset.scene));
+  // Card widths settle once the font has loaded, and scene 2's selection is measured from them.
+  document.fonts.ready.then(() => { if (document.body.dataset.scene === "2") { select(["sC", "sE", "sF"]); fit(); } });
+</script>
+</body>
+</html>

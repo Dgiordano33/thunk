@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { handle, HttpError } from "@/lib/api/http";
 import { boardFor } from "@/lib/board/service";
-import { subscribeBoardChanges } from "@/lib/board/events";
+import { subscribeBoardEvents } from "@/lib/board/events";
+import { boardPresence } from "@/lib/board/presence";
 
 export const dynamic = "force-dynamic";
 
 const HEARTBEAT_MS = 15_000;
 
-/** SSE of card changes to one canvas (`?board=`, default main) made by sessions other than its own agent. */
+/** SSE of edits and live agent presence on one canvas (`?board=`, default main). */
 export const GET = handle(async (req: Request, ctx: { params: Promise<{ id: string }> }) => {
   const board = z.string().max(80).safeParse(new URL(req.url).searchParams.get("board") ?? "main");
   if (!board.success) throw new HttpError(400, "Invalid canvas id");
@@ -26,9 +27,9 @@ export const GET = handle(async (req: Request, ctx: { params: Promise<{ id: stri
         }
       };
       write(`:ok\n\n`);
-      const unsubscribe = subscribeBoardChanges((e) => {
-        if (e.projectId === project.id && e.boardId === board.data) write(`data: ${JSON.stringify({ cardId: e.cardId })}\n\n`);
-      });
+      const address = { projectId: project.id, boardId: board.data };
+      const unsubscribe = subscribeBoardEvents(address, e => write(`data: ${JSON.stringify(e)}\n\n`));
+      write(`data: ${JSON.stringify({ type: 'ready', ...boardPresence(address) })}\n\n`);
       const heartbeat = setInterval(() => write(`: hb ${Date.now()}\n\n`), HEARTBEAT_MS);
       cleanup = () => {
         if (closed) return;

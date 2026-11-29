@@ -390,7 +390,7 @@ export function pushUserMessage(
 
 function dispatchMessage(live: LiveSession, messageId: string, content: string, images?: PromptImage[]) {
   void (async () => {
-    if (workspaceRepoTargets(live.ctx).length) {
+    if (!(live.meta.origin?.kind === "board" && live.meta.origin.readOnly) && workspaceRepoTargets(live.ctx).length) {
       // Queue behind other workspace operations (another session's checkpoint, a rewind) rather than failing the turn.
       await withWorkspaceLock(live.ctx.workspace.id, async () => {
         try {

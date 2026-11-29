@@ -1,7 +1,7 @@
 import 'server-only';
 import path from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
-import type { Board, CanvasSession } from './types';
+import type { Board, CanvasSession, Card } from './types';
 import { getProject } from '@/lib/db/repo/projects';
 import { projectBoardsDir } from '@/lib/projects/paths';
 import { HttpError } from '@/lib/api/errors';
@@ -75,7 +75,7 @@ export function imageAspect(bytes: Buffer, mime: string): number | null {
     }
     return null;
 }
-export async function addImageCard(dir: string, input: {
+type ImageInput = {
     bytes: Buffer;
     mime: string;
     origin: 'user' | 'generated';
@@ -85,10 +85,21 @@ export async function addImageCard(dir: string, input: {
     y?: number;
     width?: number;
     placement?: 'right' | 'below';
-}) {
+};
+
+export async function storeImage(dir: string, input: ImageInput): Promise<Partial<Card>> {
     const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' } as Record<string, string>)[input.mime];
     if (!ext || !input.bytes.length || input.bytes.length > 5000000)
         throw new HttpError(400, 'Provide a PNG, JPEG, GIF, WebP or SVG up to 5 MB');
     const width = input.width ?? 420, height = Math.round(width * (imageAspect(input.bytes, input.mime) ?? .75));
-    return lock(dir, async () => { const asset = `${crypto.randomUUID()}.${ext}`; await atomic(path.join(dir, 'assets', asset), input.bytes); return addCard(dir, { kind: 'image', asset, mime: input.mime, title: input.prompt?.slice(0, 200) || 'Image', author: input.origin === 'user' ? 'user' : 'agent', ...(input.origin === 'generated' ? { sentAt: new Date().toISOString() } : {}), width, height, ...(input.x !== undefined && input.y !== undefined ? { x: input.x, y: input.y } : {}) }, input.source, input.placement); });
+    const asset = `${crypto.randomUUID()}.${ext}`;
+    await atomic(path.join(dir, 'assets', asset), input.bytes);
+    return {
+        kind: 'image', asset, mime: input.mime, title: input.prompt?.slice(0, 200) || 'Image', author: input.origin === 'user' ? 'user' : 'agent',
+        ...(input.origin === 'generated' ? { sentAt: new Date().toISOString() } : {}), width, height,
+        ...(input.x !== undefined && input.y !== undefined ? { x: input.x, y: input.y } : {}),
+    };
+}
+export async function addImageCard(dir: string, input: ImageInput) {
+    return lock(dir, async () => addCard(dir, await storeImage(dir, input), input.source, input.placement));
 }
