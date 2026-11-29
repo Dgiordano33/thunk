@@ -19,6 +19,10 @@ import { captureBrief, captureTaskBody, relayMessage } from './prompt';
 import type { Capture } from './types';
 import { appendTurn } from './thread';
 import { loadEvents } from '@/lib/db/repo/messages';
+import { getSessionRow } from '@/lib/db/repo/sessions';
+import { providerOf, type HarnessEvent } from '@/lib/agent/types';
+import { isClaudeUsageLimit } from '@/lib/agent/claude-usage';
+import { RELAY_FALLBACK_MODEL } from './codex';
 export async function captureLimit() {
  try { const config = JSON.parse(await readFile(`${DATA_DIR}/config/capture.json`,'utf8')); return Number.isInteger(config.maxOpen) && config.maxOpen > 0 ? config.maxOpen : 8; } catch { return 8; }
 }
@@ -60,14 +64,14 @@ export async function dispatchCapture(id: string, projectId?: string) {
  if (toChief) {
  // Save a receipt before sending; reportRelay shares this lock so it cannot be overwritten.
  row=await saveCapture({...row,status:'queued',message_id:crypto.randomUUID(),project_id:route.projectId,task_id:null,title:route.title,mode:null,assumptions:route.assumptions});
- const chief=await messageChief(route.projectId!,relayMessage(row.id,row.text,route),row.message_id!,async target => { row=await saveCapture({...row!,session_id:target.sessionId,workspace_id:target.workspaceId}); });
+ const chief=await messageChief(route.projectId!,relayMessage(row.id,row.text,route),row.message_id!,async target => { row=await saveCapture({...row!,session_id:target.sessionId,workspace_id:target.workspaceId}); },route.model);
  const current=(await listCaptures(true)).find(r=>r.id===id) ?? row;
  await saveCapture({...current,status:chief.queued?'queued':'working',session_id:chief.sessionId,workspace_id:chief.workspaceId});
  return;
  }
  const task = row.task_id ? null : await createTask({projectId:route.projectId!,title:route.title,body:captureTaskBody(row.text,route)});
  row=await saveCapture({...row,project_id:route.projectId,task_id:task?.id ?? row.task_id,title:route.title,mode:route.mode,assumptions:route.assumptions});
- const result=await delegate(route.projectId!,null,{taskId:row.task_id!,title:route.title,brief,mode:route.mode,permissionMode:'acceptEdits'});
+ const result=await delegate(route.projectId!,null,{taskId:row.task_id!,title:route.title,brief,mode:route.mode,permissionMode:'acceptEdits',model:route.model});
  // Launch writes working before sending the first brief; never overwrite a fast finish.
  if ('queued' in result) await saveCapture({...row,status:'queued'});
  } catch(e) { await saveCapture({...row,status:'failed',error:(e as Error).message}); }
@@ -95,6 +99,14 @@ const decision=(id:string,action:string,text:string)=>`<relay_decision id="${id}
 export const RELAY_GRACE_MS = 30_000;
 const BUSY = ['starting','running','awaiting'];
 
+/** Only events from the delivered receipt's own turn can trigger a provider switch. */
+function deliveredTurn(events: HarnessEvent[], receipt?: HarnessEvent, dequeued?: HarnessEvent) {
+ if (!receipt || receipt.type !== 'user_message' || (receipt.queued && !dequeued)) return [];
+ const start = (dequeued ?? receipt).seq;
+ const end = events.find(e => e.seq > start && (e.type === 'message_dequeued' || (e.type === 'user_message' && !e.queued)))?.seq ?? Infinity;
+ return events.filter(e => e.seq > start && e.seq < end);
+}
+
 /** Inspect this request's saved tasks; unrelated workers cannot hide a stopped request. */
 async function relayLedger(row: Capture) {
  const ids = row.project_id ? await relayTaskIds(row.id) : [];
@@ -104,11 +116,11 @@ async function relayLedger(row: Capture) {
 }
 
 /** Resume the same request and task ledger. No routing or fresh delegation takes place here. Caller holds the capture lock. */
-async function resumeCapture(row: Capture) {
+async function resumeCapture(row: Capture, model?: string, originalMessage?: string) {
  if (!row.project_id || !row.session_id) throw new Error('This request has no session to resume');
  const { tasks } = await relayLedger(row);
  const ledger = tasks.map(t => `- ${t.id}: ${t.title} — ${t.status}; session ${t.sessionId ?? 'not started'}`).join('\n');
- const content = `<relay_resume id="${row.id}">\nResume only unfinished work for this request. Inspect existing tasks, reports and workspaces before acting. Do not repeat completed tasks or consequential actions. Reuse workers_message for unfinished workers; do not re-delegate completed work. This is not approval for any new consequential action. If the work is already complete, call relay_report with the result.\nOriginal request: ${row.text}\nConversation:\n${row.summary ?? '(no answer yet)'}\nStopped: ${row.error ?? 'Interrupted'}\nSaved tasks:\n${ledger || 'No linked tasks. Check the chief history and existing project tasks before creating anything.'}\n</relay_resume>`;
+ const content = originalMessage ?? `<relay_resume id="${row.id}">\nResume only unfinished work for this request. Inspect existing tasks, reports and workspaces before acting. Do not repeat completed tasks or consequential actions. Reuse workers_message for unfinished workers; do not re-delegate completed work. This is not approval for any new consequential action. If the work is already complete, call relay_report with the result.\nOriginal request: ${row.text}\nConversation:\n${row.summary ?? '(no answer yet)'}\nStopped: ${row.error ?? 'Interrupted'}\nSaved tasks:\n${ledger || 'No linked tasks. Check the chief history and existing project tasks before creating anything.'}\n</relay_resume>`;
  let next = await saveCapture({...row,status:'queued',message_id:crypto.randomUUID(),error:null});
  try {
    if (row.task_id) {
@@ -120,7 +132,7 @@ async function resumeCapture(row: Capture) {
      await messageWorker(row.project_id,row.task_id,`Resume only unfinished work on your existing task. Inspect the current workspace and previous reports; preserve completed work and do not repeat consequential actions. No new approval is granted.\nOriginal request: ${row.text}\nPrevious report: ${row.summary ?? '(none)'}\nStopped: ${row.error ?? 'Interrupted'}`,row.session_id);
      await saveCapture({...next,status:'working'});
    } else {
-     const chief = await messageChief(row.project_id,content,next.message_id!,async target => { next=await saveCapture({...next,session_id:target.sessionId,workspace_id:target.workspaceId}); });
+     const chief = await messageChief(row.project_id,content,next.message_id!,async target => { next=await saveCapture({...next,session_id:target.sessionId,workspace_id:target.workspaceId}); },model);
      await saveCapture({...next,status:chief.queued?'queued':'working',session_id:chief.sessionId,workspace_id:chief.workspaceId});
    }
    await resolveBySubject(`capture:${row.id}`);
@@ -149,6 +161,28 @@ export async function sweepRelays(now = Date.now()) {
    const planPending=await hasPendingPlanForRelay(row.id);
    const outstanding=Boolean(workersBusy || workersQueued || reportsPending || planPending);
    const terminal=!live || ['closed','error'].includes(live.meta.status);
+   const turn = deliveredTurn(events, receipt, dequeued);
+   const usageError = turn.findLast(e => e.type === 'error' && isClaudeUsageLimit(e.message));
+   const result = turn.find(e => e.type === 'result');
+   const usageFailure = usageError?.type === 'error' && (result?.type === 'result' ? result.isError : terminal) &&
+     row.session_id && providerOf(live?.meta.model ?? (await getSessionRow(row.session_id))?.model) === 'claude';
+   if (usageFailure && !outstanding) {
+     await withFileLock(`capture:${row.id}`,async()=>{
+       const current=(await listCaptures()).find(r=>r.id===row.id);
+       if(!current || !['working','queued'].includes(current.status) || current.message_id!==row.message_id || current.session_id!==row.session_id) return;
+       const originalMessage = receipt?.type === 'user_message' && receipt.content?.startsWith(`<relay id="${row.id}">`) &&
+         !tasks.length && !turn.some(e => e.type === 'tool_use') ? receipt.content : undefined;
+       // A continuation carries the saved conversation and ledger, without replaying a tool call or an approval.
+       try { await resumeCapture({...current,error:usageError.message},RELAY_FALLBACK_MODEL,originalMessage); }
+       catch (e) {
+         const failed = (await listCaptures()).find(r=>r.id===row.id);
+         if (failed && failed.message_id === row.message_id)
+           await saveCapture({...failed,status:'failed',error:`Could not switch to Codex: ${(e as Error).message}`});
+         swept++;
+       }
+     });
+     continue;
+   }
    let error: string | null=null;
    const latestError=events.findLast(e=>e.type==='error' && e.seq > (dequeued?.seq ?? receipt?.seq ?? 0));
    // Outstanding work reports back to the chief, which is resumed then, so a stopped chief alone does not fail the request.
@@ -161,8 +195,8 @@ export async function sweepRelays(now = Date.now()) {
      });
      continue;
    } else if (now-Date.parse(row.updated_at)>=RELAY_GRACE_MS) {
-     const result=events.findLast(e=>e.type==='result');
-     error=result?.type==='result' && result.isError
+     const latestResult=result ?? events.findLast(e=>e.type==='result');
+     error=latestResult?.type==='result' && latestResult.isError
        ? `The chief's turn failed${latestError?.type==='error' ? `: ${latestError.message}` : ' before it answered.'}`
        : 'The chief finished its turn without reporting back to this conversation.';
    }
