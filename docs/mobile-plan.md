@@ -1,5 +1,9 @@
 # Mobile-friendly Thunk
 
+**Status: shipped.** On a phone, you can browse projects and workspaces, start and use chats, edit Notes and Tasks, and open Inbox, Routines, and Vault. Use a larger screen for Canvas and the file editor. See [Use Thunk from your phone](remote.md) for connection setup.
+
+The original implementation plan and verification checklist follow. The current [iPhone 13 smoke test](../e2e/mobile-session.spec.ts) covers the chat composer and approval flow. The broader browser checks were retired when the suite was reduced to smoke coverage.
+
 ## Context
 
 Thunk is desktop-only today: no mobile layout exists, about 35 breakpoint classes in feature code, and both shells are fixed splits (map + floating panels, or sidebar | chat | tools). The home and project screens are pan/zoom maps whose details are hover-only, so on a phone you cannot see or reach most things.
@@ -8,7 +12,7 @@ Goal: on a phone you can list projects, open a project, list and enter workspace
 
 Terms: "issues" are **Tasks** in code (`lib/tasks`, `components/tasks`). "Canvas" here means the board at `/{project}/canvas`; the document cards inside chat replies stay, since they are the replies.
 
-Not in this plan: reaching Thunk from a real phone. `proxy.ts` rejects non-loopback hosts; that is Phase 1 of `plans/remote-access-plan.md`. This plan replaces that file's Phase 2 and can be built and tested with emulated viewports first.
+Tailscale access shipped separately in the [remote access plan](remote-access-plan.md).
 
 ## Approach
 
@@ -101,7 +105,7 @@ Maps (`SystemMap`, `PlanetView`, game look), board canvas `/{project}/canvas`, f
 2. Projects list, project home, workspace detail (screens 1–2).
 3. Workspace shell and session view (3–4).
 4. Notes, tasks, inbox (5–7).
-5. Routines, vault, tests, and update Phase 2 in `plans/remote-access-plan.md` to point here.
+5. Routines, vault, and tests.
 
 Each step is shippable on its own; desktop is unchanged at `md` and up.
 
