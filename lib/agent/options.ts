@@ -46,7 +46,26 @@ The user may edit the document directly and leave comments on highlighted spans,
 // Claude's auto-memory only loads this much of MEMORY.md, so a longer file is injected to keep its tail.
 const AUTO_MEMORY_MAX_LINES = 200;
 const AUTO_MEMORY_MAX_BYTES = 25_000;
-const exceedsAutoMemory = (memory: string) => memory.split("\n").length > AUTO_MEMORY_MAX_LINES || Buffer.byteLength(memory) > AUTO_MEMORY_MAX_BYTES;
+/**
+ * The part of MEMORY.md that auto-memory doesn't load: everything after the first 200 lines or 25 KB.
+ * Cuts on a line boundary; a line that straddles the byte limit goes to the tail (a small overlap beats a gap).
+ */
+export function autoMemoryTail(memory: string): string {
+  const lines = memory.split("\n");
+  let bytes = 0;
+  let i = 0;
+  for (; i < lines.length && i < AUTO_MEMORY_MAX_LINES; i++) {
+    bytes += Buffer.byteLength(lines[i]) + 1;
+    if (bytes > AUTO_MEMORY_MAX_BYTES) break;
+  }
+  return lines.slice(i).join("\n").trim();
+}
+
+/** Workers do one task: they get their workspace's tasks and their own, not the project backlog. */
+export function sessionTasks(origin: LiveSession["meta"]["origin"], tasks: { workspace: Task[]; project: Task[] }): Task[] {
+  if (origin?.kind !== "worker") return [...tasks.workspace, ...tasks.project];
+  return [...tasks.workspace, ...tasks.project.filter((t) => t.id === origin.taskId)];
+}
 
 export function hierarchyPrompt(
   live: LiveSession,
@@ -88,9 +107,13 @@ export function hierarchyPrompt(
   }
   const memory = projectMemory.trim();
   if (memory && kept("memory", "project")) {
-    const injected = provider === "codex" || exceedsAutoMemory(memory);
-    if (injected) lines.push("", "## Project memory (current contents)", memory);
-    items.push({ kind: "memory", refId: "project", title: "Project memory", path: pmFile, mode: "full", chars: memory.length, reason: injected ? null : REASONS.autoMemory, source: projectMemory });
+    if (provider === "codex") lines.push("", "## Project memory (current contents)", memory);
+    else {
+      // Auto-memory already loads the head; send only what it leaves out.
+      const tail = autoMemoryTail(memory);
+      if (tail) lines.push("", "## Project memory (continued past what auto-memory loads)", tail);
+    }
+    items.push({ kind: "memory", refId: "project", title: "Project memory", path: pmFile, mode: "full", chars: memory.length, reason: provider === "codex" ? null : REASONS.autoMemory, source: projectMemory });
   }
   if (notes) {
     const part = notesPrompt(notes, { exclude });
@@ -140,7 +163,7 @@ export async function buildOptions(live: LiveSession, { resume }: { resume?: str
     readAgentSettings(),
     removedContextKeys(live.id).catch(() => new Set<string>()),
   ]);
-  const prompt = hierarchyPrompt(live, projectMemory, "claude", notes, [...tasks.workspace, ...tasks.project], { items: vaultItems, dir: vaultDir.dir }, instructions, { exclude: removed });
+  const prompt = hierarchyPrompt(live, projectMemory, "claude", notes, sessionTasks(live.meta.origin, tasks), { items: vaultItems, dir: vaultDir.dir }, instructions, { exclude: removed });
   void recordContextItems(live.id, "prompt", prompt.items);
   watchContextReads(live.id, sessionContextDirs(live, notes, vaultDir.dir));
   await mkdir(vaultDir.dir, { recursive: true }).catch(() => {});

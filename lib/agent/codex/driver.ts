@@ -21,7 +21,7 @@ import { readMemory } from "@/lib/projects/memory";
 import { projectInstructionsFile, projectMemoryDir, projectMemoryFile, workspaceMemoryDir, workspaceMemoryFile } from "@/lib/projects/paths";
 import { routineSystemPrompt } from "@/lib/routines/prompt";
 import { appendText, ensureTurn, finishTurn, stringifyToolResult } from "../event-bridge";
-import { DOCUMENT_PROMPT, hierarchyPrompt, sessionContextDirs, vaultReadRecorder } from "../options";
+import { DOCUMENT_PROMPT, hierarchyPrompt, sessionContextDirs, sessionTasks, vaultReadRecorder } from "../options";
 import { recordContextItems, recordToolUse, watchContextReads } from "@/lib/context/record";
 import { removedContextKeys } from "@/lib/db/repo/context-items";
 import { otherRepoDirectories } from "@/lib/projects/repos-prompt";
@@ -179,7 +179,7 @@ export async function createCodexDriver(live: LiveSession, { resume }: { resume?
     if (checkout.worktreePath && repo) writableRoots.push(path.join(repo.path, ".git"));
   }
 
-  const prompt = hierarchyPrompt(live, projectMemory, "codex", notes, [...tasks.workspace, ...tasks.project], { items: vaultItems, dir: vaultDirOf(project).dir }, instructions, { exclude: removed });
+  const prompt = hierarchyPrompt(live, projectMemory, "codex", notes, sessionTasks(live.meta.origin, tasks), { items: vaultItems, dir: vaultDirOf(project).dir }, instructions, { exclude: removed });
   const withWorkspaceMemory = Boolean(workspaceMemory.trim()) && !removed.has("memory:workspace");
   void recordContextItems(live.id, "prompt", [
     ...prompt.items,

@@ -43,8 +43,8 @@ Module._load = function (request, parent, ...rest) {
 };
 
 const { testDb } = require("./helpers/test-db.cjs");
-const { notesPrompt, INJECT_LIMIT } = require("../lib/notes/prompt.ts");
-const { tasksPrompt } = require("../lib/tasks/prompt.ts");
+const { notesPrompt, INJECT_LIMIT, NOTE_INDEX_LIMIT } = require("../lib/notes/prompt.ts");
+const { tasksPrompt, TASK_INDEX_LIMIT } = require("../lib/tasks/prompt.ts");
 const { vaultPrompt } = require("../lib/vault/tools.ts");
 const { recordContextItems, recordRead, sessionPersisted } = require("../lib/context/record.ts");
 const repo = require("../lib/db/repo/context-items.ts");
@@ -100,6 +100,26 @@ test("prompt builders record what went in and why the rest was left out", () => 
   assert.deepEqual(tasksPrompt([task]).items.map((i) => [i.kind, i.refId, i.mode]), [["task", "t-1", "index"]]);
   assert.equal(tasksPrompt([task], { exclude: new Set(["task:t-1"]) }).items.length, 0);
   assert.doesNotMatch(notesPrompt(sessionNotes([note("small", "hello", { inject: true })]), { exclude: new Set(["note:small"]) }).text, /hello/);
+});
+
+test("note and task indexes are capped, keep pinned and claimed rows, and record their size", () => {
+  const many = Array.from({ length: NOTE_INDEX_LIMIT + 5 }, (_, i) => note(`n${String(i).padStart(3, "0")}`, "body", { updatedAt: `2026-11-${String(28 - (i % 28)).padStart(2, "0")}T00:00:00Z` }));
+  const pinned = note("pinnedold", "keep", { pinned: true, updatedAt: "2020-01-01T00:00:00Z" });
+  const part = notesPrompt(sessionNotes([pinned, ...many]));
+  const notes = byRef(part.items);
+  assert.equal(notes.pinnedold.mode, "index");
+  assert.ok(notes.pinnedold.chars > 0);
+  assert.equal(part.items.filter((i) => i.mode === "index").length, NOTE_INDEX_LIMIT + 1);
+  assert.equal(part.items.filter((i) => i.mode === "omitted").length, 5);
+  assert.match(part.text, /and 5 older notes not listed/);
+
+  const tasks = Array.from({ length: TASK_INDEX_LIMIT + 3 }, (_, i) => ({ id: `task-${i}`, title: `T${i}`, status: "open", body: "", workspaceId: null, sessionId: null }));
+  tasks.push({ id: "claimed", title: "Mine", status: "in_progress", body: "", workspaceId: null, sessionId: "s-1" });
+  const tp = tasksPrompt(tasks);
+  assert.ok(tp.text.indexOf("Mine") < tp.text.indexOf("T0"));
+  assert.equal(tp.items.filter((i) => i.mode === "index").length, TASK_INDEX_LIMIT);
+  assert.equal(tp.items.filter((i) => i.mode === "omitted").length, 4);
+  assert.match(tp.text, /and 4 more open tasks; use tasks_list/);
 });
 
 test("the context route reports changedSince by hash; resume rewrites the prompt set and keeps fetched and removed items", async () => {
