@@ -31,7 +31,7 @@ const paths = require("../lib/projects/paths.ts");
 
 test.after(() => fs.rm(base, { recursive: true, force: true }));
 const { Connectors, readConnectors, saveConnectors, maskConnectors, codexConnectors } = require("../lib/projects/connectors.ts");
-const { buildOptions, hierarchyPrompt } = require("../lib/agent/options.ts");
+const { buildOptions, hierarchyPrompt, autoMemoryTail, sessionTasks } = require("../lib/agent/options.ts");
 
 test("connector validation, masking and conflict-safe round trips", async () => {
   const key = "connectors";
@@ -104,5 +104,18 @@ test("both providers get capped project instructions, and Claude protects projec
       assert.ok(!prompt.includes("x".repeat(24_001)));
       if (provider === "codex") assert.ok(prompt.indexOf("Project instructions") < prompt.indexOf("Project memory (current contents)"));
     }
+    // Claude's auto-memory loads the head of a long memory file; only the rest is injected, so nothing appears twice.
+    const long = Array.from({ length: 250 }, (_, i) => `- fact ${i}`).join("\n");
+    const claude = hierarchyPrompt(live, long, "claude").text;
+    assert.match(claude, /continued past what auto-memory loads/);
+    assert.ok(claude.includes("- fact 200") && claude.includes("- fact 249"));
+    assert.ok(!claude.includes("- fact 199\n"));
+    assert.doesNotMatch(hierarchyPrompt(live, "short", "claude").text, /auto-memory loads\)/);
+    assert.match(hierarchyPrompt(live, long, "codex").text, /- fact 0\n/);
+    assert.ok(autoMemoryTail(`${"x".repeat(30_000)}\nend`).startsWith("x"));
+    // Workers see their own task, not the project backlog.
+    const ws = { id: "w", workspaceId: "ws" }, mine = { id: "mine", workspaceId: null }, other = { id: "other", workspaceId: null };
+    assert.deepEqual(sessionTasks({ kind: "worker", taskId: "mine", chiefSessionId: null }, { workspace: [ws], project: [mine, other] }).map((t) => t.id), ["w", "mine"]);
+    assert.equal(sessionTasks(undefined, { workspace: [ws], project: [mine, other] }).length, 3);
   }
 });

@@ -9,6 +9,8 @@ import { contextKey, REASONS, type ContextItemDraft, type PromptPart } from "@/l
 
 /** Cap on injected note text so a big notebook can't crowd out the conversation. */
 export const INJECT_LIMIT = 24_000;
+/** Index rows per notebook list beyond pinned and injected notes, newest first; the rest are found with file tools. */
+export const NOTE_INDEX_LIMIT = 40;
 
 export type SessionNotes = { projectDir: string; workspaceDir: string; project: Note[]; workspace: Note[]; repos: { label: string; dir: string; extra: boolean; notes: Note[] }[] };
 
@@ -51,17 +53,36 @@ export function notesPrompt(all: SessionNotes, { exclude }: { exclude?: Set<stri
     "",
     "All new notes belong in Project notes. For effort-specific notes, add the workspace ID to the optional `workspaceIds: [id]` frontmatter list; do not create a separate workspace notebook. Edit notes in place and keep the frontmatter intact. Track follow-up work with tasks_create, tasks_update, and tasks_complete; note checklists are not the task list. When a topic doesn't fit an existing note, create `<random-lowercase-id>.md` with frontmatter (title, `pinned: false`, `inject: false`, `tags: []`). This list was captured when the session started; re-read the files for current contents.",
   ];
+  const every = [...notes.project, ...notes.workspace, ...notes.repos.flatMap((r) => r.notes)];
+  const injected = every.filter((n) => n.inject && n.markdown.trim());
+  /** Index rows for one list: pinned and injected always, then the newest up to the limit. */
+  const index = (list: Note[]) => {
+    const rows: string[] = [];
+    let shown = 0;
+    let hidden = 0;
+    for (const n of list) {
+      const always = n.pinned || injected.includes(n);
+      if (!always && shown >= NOTE_INDEX_LIMIT) {
+        hidden++;
+        item(n, "omitted", 0, REASONS.notListed(NOTE_INDEX_LIMIT));
+        continue;
+      }
+      if (!always) shown++;
+      const line = indexLine(n);
+      rows.push(line);
+      if (!injected.includes(n)) item(n, "index", line.length, n.inject ? undefined : REASONS.notInjected);
+    }
+    if (hidden) rows.push(`- …and ${hidden} older note${hidden === 1 ? "" : "s"} not listed; list or search the directory to find them.`);
+    return rows;
+  };
   for (const [label, list] of [["Project notes", notes.project], ["Project notes linked to this workspace", notes.workspace]] as const) {
-    lines.push("", `## ${label}`, ...(list.length ? list.map(indexLine) : ["- (none yet)"]));
+    lines.push("", `## ${label}`, ...(list.length ? index(list) : ["- (none yet)"]));
   }
 
   if (notes.repos.length) {
     lines.push("", "## Repo notebooks", "These files are in the main checkout. When working in a worktree, edit your branch's copy; the Library reflects main after merge.");
-    for (const repo of notes.repos) lines.push(`- ${repo.label} (\`${repo.dir}\`, in the repo, main checkout)`, ...repo.notes.map(indexLine));
+    for (const repo of notes.repos) lines.push(`- ${repo.label} (\`${repo.dir}\`, in the repo, main checkout)`, ...index(repo.notes));
   }
-  const every = [...notes.project, ...notes.workspace, ...notes.repos.flatMap((r) => r.notes)];
-  const injected = every.filter((n) => n.inject && n.markdown.trim());
-  for (const n of every) if (!injected.includes(n)) item(n, "index", 0, n.inject ? undefined : REASONS.notInjected);
   if (injected.length) {
     lines.push("", "## Injected notes (current contents)");
     let budget = INJECT_LIMIT;
