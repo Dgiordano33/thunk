@@ -1,6 +1,8 @@
 # A top chief above projects: notes routed across projects
 
-Status: implemented · Author: Dan Giordano (drafted with Claude Code) · Date: 2026-11-17
+**Status: shipped.** Use **Relay** on a top-level note to propose where its checklist items should go. Approve the Relay plan in the Inbox to send each item to its project’s chief. See [Relay across projects](../README.md#relay-across-projects-top-level-notes).
+
+Author: Dan Giordano (drafted with Claude Code) · Date: 2026-11-17
 
 ## Goal
 
@@ -16,12 +18,12 @@ You write in a note that belongs to no project. An agent reads it and sends each
 - **Roll-up by an explicit report.** The project chief calls `route_report` once per routed request. That updates the route, the note line and the top-level work log, and pushes a `<route_report>` to the top chief. This costs one tool call instead of inferring completion from task state.
 - **Triage is a built-in schedule, not a routine.** Routines create worktrees and their own sessions. Triage only needs to push one message to the top chief: a 60-second ticker reads `config/routing/triage.json` in Home. It is off by default, defaults to weekdays at 08:30 in the browser's time zone, and skips the model turn when no item is unrouted and nothing has settled.
 
-## Not done yet
+## Follow-ups
 
-- A global worker cap across projects (each project still allows four).
+- A global worker cap across projects. The current cap applies per project and defaults to four.
 - Cross-project dependencies ("B in project Y after A in project X").
-- Skipping a tier for small items (straight to a worker without the project chief).
-- Routing on note save instead of on Route or triage.
+- Sending small items straight to a worker.
+- Routing on note save. Today, **Relay** and triage propose routing plans.
 
 ## Files
 
