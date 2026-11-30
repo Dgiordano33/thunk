@@ -31,6 +31,7 @@ const NO_SET = "none";
 export function NewChat({
   workspaceId,
   projectId,
+  canvasId,
   workspaceLabel,
   defaultModel,
   defaultMode,
@@ -41,6 +42,7 @@ export function NewChat({
 }: {
   workspaceId?: string;
   projectId?: string;
+  canvasId?: string;
   workspaceLabel: string;
   defaultModel: string;
   defaultMode: string;
@@ -101,7 +103,7 @@ export function NewChat({
             setError(null);
             setSubmitting(true);
             try {
-              const { id, workspaceId: createdWorkspaceId } = await api.createSession({ workspaceId, projectId, model, permissionMode: mode, prompt: text, images: files, ...(setId !== NO_SET ? { contextSetId: setId } : {}) });
+              const { id, workspaceId: createdWorkspaceId } = await api.createSession({ workspaceId, projectId, canvasId, model, permissionMode: mode, prompt: text, images: files, ...(setId !== NO_SET ? { contextSetId: setId } : {}) });
               router.push(projectId ? `/w/${createdWorkspaceId}/s/${id}` : `${base}/${id}`);
               router.refresh();
             } catch (err) {

@@ -35,13 +35,13 @@ import { projectNoteDirs } from "@/lib/notes/resolve";
 import { countNotes } from "@/lib/notes/store";
 import { listEnabledRoutines } from "@/lib/db/repo/routines";
 import { countOpenTasks } from "@/lib/db/repo/tasks";
-import { layoutPlanet, spendStep } from "@/lib/world/planet";
+import { canvasMoonId, layoutPlanet, spendStep } from "@/lib/world/planet";
 import { projectSectionPath } from "@/lib/routes";
 
 const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
 const BUILDINGS = ["center", "library", "workshop", "tasks", "vault"] as const;
 
-// A project up close. Solar-system look: the project is a planet, workspaces are moons, sessions their satellites.
+// A project up close. In Solar, canvases and workspaces are moons with sessions as satellites.
 // Vanilla uses the same data and panels in a conventional project page.
 // Section routes supply the building; query parameters retain workspace/session previews.
 export async function TownPage({ params, searchParams }: PageProps<"/[project]">) {
@@ -62,11 +62,12 @@ export async function TownPage({ params, searchParams }: PageProps<"/[project]">
     listCanvasesWithStatus(project.dataKey, project.id).catch(() => []),
   ]);
   const canvasesWaiting = canvases.some((c) => c.status === "waiting");
+  const mapSessions = look === "space" ? await listSessions({ projectId: id, limit: 500, includeHidden: true }, rows) : [];
   const sessions = await listSessions({ projectId: id, limit: 500 }, rows);
   const active = workspaces.filter((w) => w.status === "active");
   const archived = workspaces.filter((w) => w.status === "archived");
   const activeIds = new Set(active.map((w) => w.id));
-  const townSessions = sessions.filter((s) => activeIds.has(s.workspaceId));
+  const townSessions = sessions.filter((s) => activeIds.has(s.workspaceId) && s.origin?.kind !== "board");
   const cost = new Map(rows.map((r) => [r.id, r.totalCostUsd]));
 
   const townWorkspaces: TownFarmhouse[] = active.flatMap((w) => {
@@ -149,21 +150,32 @@ export async function TownPage({ params, searchParams }: PageProps<"/[project]">
   const mobile = mobileSessionHref ? <MobileSessionRedirect href={mobileSessionHref} /> : panel ?? <ProjectHome project={project} workspaces={townWorkspaces} closeHref={closeHref} counts={{ library: noteCount, tasks: tasks ? tasks.project + Object.values(tasks.byWorkspace).reduce((a, b) => a + b, 0) : 0, workshop: routines?.length, vault: vaultItems.length }} />;
 
   if (look === "space") {
-    const planet = layoutPlanet(active, townSessions);
-    const moons: PlanetMoon[] = planet.moons.flatMap(({ workspaceId, x, y }) => {
-      const ws = townWorkspaces.find((w) => w.id === workspaceId);
-      const row = active.find((w) => w.id === workspaceId);
+    const activeMapSessions = mapSessions.filter((s) => activeIds.has(s.workspaceId));
+    const planet = layoutPlanet(active, activeMapSessions.map((s) => ({
+      ...s, boardId: s.origin?.kind === "board" ? s.origin.boardId ?? "main" : undefined,
+    })), canvases);
+    const satellites: PlanetSatellite[] = activeMapSessions.flatMap((s) => {
+      const at = planet.satellites[s.id];
+      const costUsd = cost.get(s.id) ?? 0;
+      return at ? [{ id: s.id, title: s.title ?? null, model: s.model, createdAt: s.createdAt, costUsd, step: spendStep(costUsd), closed: s.status === "closed" || s.status === "error", ...at }] : [];
+    });
+    const canvasMoons = new Map(canvases.map((c) => [canvasMoonId(c.id), c]));
+    const moons = planet.moons.flatMap<PlanetMoon>(({ id, x, y }) => {
+      const canvas = canvasMoons.get(id);
+      const overflow = planet.overflow[id] ?? 0;
+      if (canvas) {
+        const sessionCount = satellites.filter((s) => s.moonId === id).length + overflow;
+        return [{ id, canvasId: canvas.id, href: canvasPath(project, canvas.id), label: canvas.name, branch: null, sessionCount, overflow, x, y }];
+      }
+      const ws = townWorkspaces.find((w) => w.id === id);
+      const row = active.find((w) => w.id === id);
       if (!ws || !row) return [];
       // The project already has session metadata: avoid a second route request just to redirect.
       // Fall back to the workspace resolver when the project's bounded list omitted its sessions.
       const latest = rows.find(s => s.workspaceId === ws.id && s.origin?.kind !== "board");
       const href = latest ? sessionPath(project, row, latest.id)
         : Number(row.sessionCount) === 0 ? newChatPath(project, row) : workspacePath(project, row);
-      return [{ id: ws.id, href, label: ws.label, branch: ws.branch, hasGit: ws.hasGit, sessionCount: ws.sessionCount, overflow: planet.overflow[ws.id] ?? 0, lastActivityAt: ws.lastActivityAt, x, y }];
-    });
-    const satellites: PlanetSatellite[] = fields.flatMap((f) => {
-      const at = planet.satellites[f.id];
-      return at ? [{ id: f.id, workspaceId: f.workspaceId, title: f.title, model: f.model, createdAt: f.createdAt, costUsd: f.costUsd, step: spendStep(f.costUsd), closed: f.fallow, ...at }] : [];
+      return [{ id, href, label: ws.label, branch: ws.branch, hasGit: ws.hasGit, sessionCount: ws.sessionCount, overflow, x, y }];
     });
     const sections: PlanetSection[] = [
       { key: "notes", label: "Notes", href: projectSectionPath(closeHref, "library"), count: noteCount, selected: selected.building === "library" },

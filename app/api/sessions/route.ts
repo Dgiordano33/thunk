@@ -22,7 +22,10 @@ export const GET = handle(async (req: Request) => {
 const CreateBody = z
   .object({
     projectId: z.string().min(1).optional(),
+    /** Canvas agent session. */
     boardId: z.string().min(1).optional(),
+    /** Regular chat in the canvas's shared workspace. */
+    canvasId: z.string().min(1).optional(),
     workspaceId: z.string().min(1).optional(),
     cwd: z.string().min(1).optional(),
     model: z.string().optional(),
@@ -36,12 +39,15 @@ const CreateBody = z
     contextSetId: z.uuid().optional(),
   })
   .refine((b) => b.projectId || b.workspaceId || b.cwd, { message: "projectId, workspaceId or cwd is required" })
-  .refine((b) => !b.boardId || (b.projectId && !b.workspaceId && !b.cwd), { message: "A canvas requires projectId and no other destination" });
+  .refine((b) => (!b.boardId && !b.canvasId) || (b.projectId && !b.workspaceId && !b.cwd && !(b.boardId && b.canvasId)), { message: "A canvas requires projectId and no other destination" });
 
 export const POST = handle(async (req: Request) => {
   const body = await parseBody(req, CreateBody);
   if (body.contextSetId) await checkSessionSet(body.contextSetId, body.projectId);
-  const target = body.boardId ? { ...body, workspaceId: (await ensureBoardWorkspace(body.projectId!, body.boardId)).id, origin: { kind: "board" as const, boardId: body.boardId } } : body;
+  const canvasId = body.boardId ?? body.canvasId;
+  const workspaceId = canvasId ? (await ensureBoardWorkspace(body.projectId!, canvasId)).id : body.workspaceId;
+  const origin = body.boardId ? { kind: "board" as const, boardId: body.boardId } : undefined;
+  const target = { ...body, workspaceId, origin };
   const live = await startSession(target).catch((err: Error) => {
     throw new HttpError(400, err.message);
   });

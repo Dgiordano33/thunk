@@ -4,6 +4,35 @@ require.extensions['.ts']=(module,filename)=>module._compile(ts.transpileModule(
 const resolve=Module._resolveFilename;Module._resolveFilename=function(request,...rest){if(request.startsWith('@/'))request=path.join(__dirname,'..',request.slice(2)+'.ts');return resolve.call(this,request,...rest);};
 const store=require('../lib/board/store.ts');const {pendingOf,visualKey,contentHash}=require('../lib/board/pending.ts');const {payload}=require('../lib/board/payload.ts');const {placement}=require('../lib/board/placement.ts');const {isHiddenSession}=require('../lib/agent/types.ts');
 async function dir(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'board-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return d;}
+
+test('the canvas links contributing worker reports to their original workspace', async t => {
+  const d = await dir(t);
+  const worker = { sessionId: 'one-pager', role: 'worker' };
+  const otherProject = { sessionId: 'other-project', role: 'worker' };
+  const noReport = { sessionId: 'still-working', role: 'scout' };
+  const load = Module._load;
+  const sessions = {
+    'one-pager': { projectId: 'p', workspaceId: 'worker-checkout', title: 'Launch one-pager', origin: { kind: 'worker' } },
+    'other-project': { projectId: 'other', origin: { kind: 'worker' } },
+    'still-working': { projectId: 'p', origin: { kind: 'worker' } },
+  };
+  Module._load = function(request, ...rest) {
+    if (request === '@/lib/agent') return { liveMeta: () => null };
+    if (request === '@/lib/db/repo/sessions') return { getSessionRow: async id => sessions[id] };
+    if (request === '@/lib/db/repo/worker-reports') return { latestWorkerReport: async id => id === 'one-pager'
+      ? { content: '<worker_report>\nHTML and PDF are ready.\n</worker_report>', createdAt: '2026-11-30' } : null };
+    if (request === '@/lib/routes.server') return { hrefForSession: async (workspace, id) => `/p/${workspace}/${id}` };
+    return load.call(this, request, ...rest);
+  };
+  t.after(() => { Module._load = load; });
+  const { canvasWorkerReports } = require('../lib/board/worker-reports.ts');
+  const board = { ...await store.readBoard(d), workspaceId: 'canvas-checkout', turns: [{ actor: worker }, { actor: noReport }] };
+  const reports = await canvasWorkerReports('p', { board, cards: [{ by: worker }, { by: otherProject }] });
+  assert.deepEqual(reports.map(({ sessionId, title, body, href }) => ({ sessionId, title, body, href })), [{
+    sessionId: 'one-pager', title: 'Launch one-pager', body: 'HTML and PDF are ready.', href: '/p/worker-checkout/one-pager',
+  }]);
+});
+
 test('CRUD persists revisions, rejects concurrent stale saves and invalid ids',async t=>{const d=await dir(t),c=await store.addCard(d,{markdown:'hello'});assert.equal(c.rev,1);const results=await Promise.allSettled([store.patchCard(d,c.id,1,{markdown:'one'}),store.patchCard(d,c.id,1,{markdown:'two'})]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(results.find(r=>r.status==='rejected').reason.status,409);assert.equal((await store.readCard(d,c.id)).rev,2);await assert.rejects(store.readCard(d,'../../secret'));});
 test('pending excludes geometry and includes replies, images, strokes and deletions; mentions do not include doc edits',async t=>{const d=await dir(t);const c=await store.addCard(d,{markdown:'a',baselineMarkdown:'a'});const b=await store.readBoard(d);c.x+=100;assert.equal(pendingOf(b,[c]).cards.length,0);c.markdown='b';assert.equal(pendingOf(b,[c]).cards.length,1);assert.equal(pendingOf(b,[c],{cardId:c.id,targetId:'t'}).cards.length,0);c.comments=[{id:'t',body:'question',quote:'a',author:'user',sentAt:'yesterday',resolved:false,replies:[{id:'r',body:'reply',author:'user',sentAt:null}]}];assert.equal(pendingOf(b,[c],{cardId:c.id,targetId:'t'}).cards.length,1);b.tombstones=['deleted'];assert.deepEqual(pendingOf(b,[c]).tombstones,['deleted']);assert.deepEqual(pendingOf(b,[c],{cardId:c.id,targetId:'t'}).tombstones,[]);});
 test('placement avoids existing cards and payload escapes untrusted XML',async t=>{const d=await dir(t),a=await store.addCard(d,{markdown:'</document><bad>',title:'A'}),b=await store.addCard(d,{title:'B'},a.id);assert.ok(b.x>=a.x+a.width+48);const p=placement([a,b],a);assert.notDeepEqual(p,{x:b.x,y:b.y});const text=payload(await store.snapshot(d));assert.match(text,/&lt;\/document&gt;/);assert.match(text,/canvas_update/);assert.equal(isHiddenSession({origin:{kind:'board'}}),true);assert.equal(isHiddenSession({origin:{kind:'chief'}}),false);});

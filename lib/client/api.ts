@@ -245,6 +245,7 @@ export const api = {
   createSession: (body: {
     projectId?: string;
     boardId?: string;
+    canvasId?: string;
     workspaceId?: string;
     cwd?: string;
     model?: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { EllipsisIcon } from "lucide-react";
+import { EllipsisIcon, LayoutDashboardIcon } from "lucide-react";
 import { IntentLink as Link } from "@/components/navigation/intent-link";
 import { memo, useEffect, useMemo } from "react";
 import { relativeTime } from "@/components/session/labels";
@@ -22,21 +22,21 @@ import { Orbits } from "./system-map";
 
 export type PlanetMoon = {
   id: string;
-  /** The workspace page; clicking the moon goes here. Without it, the moon opens the workspace menu. */
+  /** The canvas or workspace page. Without it, the moon opens the workspace menu. */
   href?: string;
   label: string;
+  canvasId?: string;
   branch: string | null;
   hasGit?: boolean;
   sessionCount: number;
   overflow: number;
-  lastActivityAt: string;
   x: number;
   y: number;
 };
 
 export type PlanetSatellite = {
   id: string;
-  workspaceId: string;
+  moonId?: string;
   title: string | null;
   model: string;
   createdAt: string;
@@ -97,25 +97,32 @@ export function PlanetView({
   const deliveries = useAmbient((s) => s.deliveries);
   const runs = useAmbient((s) => s.runs);
   const routineAttention = runs.some((r) => r.projectId === projectId && r.status === "needs_attention");
-  const canvasAttention = useAmbient((s) => s.canvases.some((c) => c.projectId === projectId && c.status === "waiting"));
+  const canvasActivity = useAmbient((s) => s.canvases);
+  const canvases = canvasActivity.filter((c) => c.projectId === projectId);
+  const canvasStatuses = new Map(canvases.map((c) => [c.boardId, c.status]));
+  const agentStates = new Map(canvases.flatMap((c) => c.agents.map((a) => [a.id, a.state] as const)));
+  const canvasAttention = [...canvasStatuses.values()].includes("waiting");
   const live = new Map<string, Live>(liveOverride ? Object.entries(liveOverride) : sessions.map((s) => [s.id, s]));
   const toneOf = (id: string, closed: boolean): Tone => {
     const l = live.get(id);
-    if (!l) return null;
+    if (!l) {
+      const state = agentStates.get(id);
+      return closed ? null : state === "waiting" ? "attention" : state === "working" ? "running" : null;
+    }
     if (l.status === "error") return "error";
     if (closed || l.status === "closed") return null;
     if (l.pending > 0 || needsPerson(l)) return "attention";
     if (l.status === "running" || l.status === "starting") return "running";
     return null;
   };
-  const moonTone = (wsId: string): Tone => {
-    const tones = satellites.filter((s) => s.workspaceId === wsId).map((s) => toneOf(s.id, s.closed));
-    return tones.includes("attention") ? "attention" : tones.includes("error") ? "error" : tones.includes("running") ? "running" : null;
+  const moonTone = (moon: PlanetMoon): Tone => {
+    const status = moon.canvasId ? canvasStatuses.get(moon.canvasId) : undefined;
+    const tones = satellites.filter((s) => s.moonId === moon.id).map((s) => toneOf(s.id, s.closed));
+    return status === "waiting" || tones.includes("attention") ? "attention" : tones.includes("error") ? "error" : status === "running" || tones.includes("running") ? "running" : null;
   };
   // Sessions without a moon belong to the project's own workspaces and orbit the planet.
-  const moonIds = new Set(moons.map((m) => m.id));
-  const coreSatellites = satellites.filter((s) => !moonIds.has(s.workspaceId));
-  const projectTone = [...moons.map((m) => moonTone(m.id)), ...coreSatellites.map((s) => toneOf(s.id, s.closed))];
+  const coreSatellites = satellites.filter((s) => !s.moonId);
+  const projectTone = [...moons.map(moonTone), ...coreSatellites.map((s) => toneOf(s.id, s.closed))];
   const coreTone: Tone = projectTone.includes("attention") ? "attention" : projectTone.includes("error") ? "error" : null;
   // The core sits in the middle, so fitting the whole system on open also centres it.
   const { w, h, core } = layout;
@@ -146,7 +153,7 @@ export function PlanetView({
       <IsoViewport
         width={w}
         height={h}
-        label={`${projectName}: workspaces and sessions`}
+        label={`${projectName}: workspaces, canvases, and sessions`}
         smooth
         underlay={<SpaceCanvas scene={scene} />}
         onView={scene.setView}
@@ -168,13 +175,13 @@ export function PlanetView({
             {moons.map((m, i) => {
               const delivery = deliveries.find((d) => d.workspaceId === m.id);
               const cue = cues ? cues[m.id] ?? null : m.hasGit === false ? null : deliveryCue(delivery?.status.pr ?? null);
-              return <Moon key={m.id} order={i + 2} moon={m} href={m.href ?? link(`ws=${m.id}`)} menuHref={link(`ws=${m.id}`)} selected={selected.ws === m.id} tone={moonTone(m.id)} cue={cue} serving={!!delivery?.running} />;
+              return <Moon key={m.id} order={i + 2} moon={m} href={m.href ?? link(`ws=${m.id}`)} menuHref={link(`ws=${m.id}`)} selected={selected.ws === m.id} tone={moonTone(m)} cue={cue} serving={!!delivery?.running} />;
             })}
             {satellites.map((s) => (
               <Satellite
                 key={s.id}
                 sat={s}
-                workspace={moons.find((m) => m.id === s.workspaceId)?.label ?? projectName}
+                workspace={moons.find((m) => m.id === s.moonId)?.label ?? projectName}
                 href={link(`session=${s.id}`)}
                 selected={selected.session === s.id}
                 tone={toneOf(s.id, s.closed)}
@@ -245,7 +252,7 @@ const Moon = memo(function Moon({ moon, order, href, menuHref, selected, tone, c
         href={href}
         scroll={false}
         draggable={false}
-        aria-label={`Workspace ${moon.label}${cue ? `, ${cue.label}` : ""}${tone === "attention" ? ", needs attention" : tone === "running" ? ", running" : tone === "error" ? ", error" : ""}${serving ? ", dev server running" : ""}`}
+        aria-label={`${moon.canvasId ? "Canvas" : "Workspace"} ${moon.label}${cue ? `, ${cue.label}` : ""}${tone === "attention" ? ", needs attention" : tone === "running" ? ", running" : tone === "error" ? ", error" : ""}${serving ? ", dev server running" : ""}`}
         className="group flex flex-col items-center outline-none"
       >
         <span className="relative flex items-center justify-center" style={{ width: 2 * r, height: 2 * r }}>
@@ -257,7 +264,8 @@ const Moon = memo(function Moon({ moon, order, href, menuHref, selected, tone, c
         </span>
         <span className="planet-label sp-enter-label flex flex-col items-center gap-0.5 whitespace-nowrap" style={{ marginTop: moon.sessionCount ? LABEL_DROP - r : 6 }}>
           <span className="flex items-center gap-1.5 text-[13px] leading-4 font-medium tracking-[-0.006em]">
-            {moon.label}
+            {moon.canvasId && <LayoutDashboardIcon className="text-muted-foreground size-3 shrink-0" aria-hidden="true" />}
+            <span className="max-w-40 truncate" title={moon.label}>{moon.label}</span>
             {serving && <span className="status-dot is-ok" title="Dev server running" />}
           </span>
           <span className="text-muted-foreground flex items-center gap-1.5 text-[11px] leading-4">
@@ -268,7 +276,7 @@ const Moon = memo(function Moon({ moon, order, href, menuHref, selected, tone, c
           {tone && tone !== "running" && <StatusBadge tone={tone} />}
         </span>
       </Link>
-      <Link
+      {!moon.canvasId && <Link
         href={menuHref}
         scroll={false}
         draggable={false}
@@ -281,7 +289,7 @@ const Moon = memo(function Moon({ moon, order, href, menuHref, selected, tone, c
         )}
       >
         <EllipsisIcon className="size-4" />
-      </Link>
+      </Link>}
     </div>
   );
 });

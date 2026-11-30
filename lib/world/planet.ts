@@ -1,5 +1,5 @@
-// One project seen up close: the planet in the middle, each workspace you made a moon, each session a satellite of its moon.
-// The project's own workspaces (home and automatic ones, hidden from the sidebar) aren't moons: their sessions orbit the planet.
+// One project seen up close: the planet in the middle, canvases and visible workspaces as moons, sessions as satellites.
+// Sessions in other automatic workspaces orbit the project itself.
 // Pure; shared by server and client, runnable under `node --test`.
 import { TILT, round2 } from "./system.ts";
 
@@ -28,7 +28,9 @@ export const CORE_LABEL_GAP = 0.8;
 export const MAX_CORE_SATELLITES = CORE_SATELLITE_RINGS.reduce((n, s) => n + s.slots, 0);
 
 type WorkspaceInput = { id: string; slug: string; createdAt: string; visibility?: "project" | "workspace" };
-type SessionInput = { id: string; workspaceId: string; createdAt: string };
+type SessionInput = { id: string; workspaceId: string; createdAt: string; boardId?: string };
+type CanvasInput = { id: string; workspaceId?: string };
+export const canvasMoonId = (boardId: string) => `canvas:${boardId}`;
 export type Point = { x: number; y: number };
 
 export type PlanetLayout = {
@@ -38,9 +40,9 @@ export type PlanetLayout = {
   core: Point;
   /** Orbit radius (before tilt) of every moon ring in use. */
   orbits: number[];
-  /** Oldest first. */
-  moons: { workspaceId: string; ring: number; angle: number; x: number; y: number }[];
-  satellites: Record<string, Point>;
+  /** Workspaces oldest first, followed by canvases. */
+  moons: { id: string; ring: number; angle: number; x: number; y: number }[];
+  satellites: Record<string, Point & { moonId?: string }>;
   /** Sessions per moon that didn't get a slot. */
   overflow: Record<string, number>;
   /** Sessions of the project's own workspaces that didn't get a slot around the planet. */
@@ -53,8 +55,14 @@ export const isProjectWorkspace = (w: { slug: string; visibility?: string }) => 
 const MARGIN_X = 170;
 const MARGIN_Y = 150;
 
-export function layoutPlanet(workspaces: WorkspaceInput[], sessions: SessionInput[]): PlanetLayout {
-  const ordered = workspaces.filter((w) => !isProjectWorkspace(w)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+export function layoutPlanet(workspaces: WorkspaceInput[], sessions: SessionInput[], canvases: CanvasInput[] = []): PlanetLayout {
+  const canvasByWorkspace = new Map(canvases.flatMap((c) => c.workspaceId ? [[c.workspaceId, canvasMoonId(c.id)] as const] : []));
+  const ordered = workspaces
+    .filter((w) => !isProjectWorkspace(w) && !canvasByWorkspace.has(w.id))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    .map((w) => w.id)
+    .concat(canvases.map((c) => canvasMoonId(c.id)));
+  const moonIds = new Set(ordered);
   // Fixed slots per ring: moon n always lands in the same place while the moons before it remain.
   const slots: { ring: number; angle: number }[] = [];
   for (let ring = 0; slots.length < ordered.length; ring++) {
@@ -69,10 +77,10 @@ export function layoutPlanet(workspaces: WorkspaceInput[], sessions: SessionInpu
   const h = Math.round(2 * (outer * TILT + MARGIN_Y));
   const core = { x: w / 2, y: h / 2 };
 
-  const moons = ordered.map((ws, i) => {
+  const moons = ordered.map((id, i) => {
     const { ring, angle } = slots[i];
     const r = moonOrbitRadius(ring);
-    return { workspaceId: ws.id, ring, angle, x: round2(core.x + Math.cos(angle) * r), y: round2(core.y + Math.sin(angle) * r * TILT) };
+    return { id, ring, angle, x: round2(core.x + Math.cos(angle) * r), y: round2(core.y + Math.sin(angle) * r * TILT) };
   });
 
   const loops = SATELLITE_RINGS.flatMap(({ r, slots: n }, k) =>
@@ -88,20 +96,33 @@ export function layoutPlanet(workspaces: WorkspaceInput[], sessions: SessionInpu
       return { x: Math.cos(a) * r, y: Math.sin(a) * r * TILT };
     }),
   );
-  const satellites: Record<string, Point> = {};
+  const satellites: PlanetLayout["satellites"] = {};
   const overflow: Record<string, number> = {};
   // The newest sessions are shown; oldest of those takes the first slot.
-  const place = (own: SessionInput[], at: Point, slots: Point[]) => {
+  const place = (own: SessionInput[], at: Point, slots: Point[], moonId?: string) => {
     const kept = [...own].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)).slice(0, slots.length).reverse();
-    kept.forEach((s, i) => (satellites[s.id] = { x: round2(at.x + slots[i].x), y: round2(at.y + slots[i].y) }));
+    kept.forEach((s, i) => (satellites[s.id] = { x: round2(at.x + slots[i].x), y: round2(at.y + slots[i].y), ...(moonId ? { moonId } : {}) }));
     return own.length - kept.length;
   };
-  for (const moon of moons) {
-    const extra = place(sessions.filter((s) => s.workspaceId === moon.workspaceId), moon, loops);
-    if (extra > 0) overflow[moon.workspaceId] = extra;
+  const byMoon = new Map<string, SessionInput[]>();
+  const atCore: SessionInput[] = [];
+  const workspaceIds = new Set(workspaces.map((w) => w.id));
+  for (const session of sessions) {
+    const explicitCanvas = session.boardId && canvasMoonId(session.boardId);
+    const parent = explicitCanvas && moonIds.has(explicitCanvas) ? explicitCanvas : canvasByWorkspace.get(session.workspaceId) ?? session.workspaceId;
+    if (moonIds.has(parent)) {
+      const group = byMoon.get(parent);
+      if (group) group.push(session);
+      else byMoon.set(parent, [session]);
+    } else if (workspaceIds.has(session.workspaceId)) {
+      atCore.push(session);
+    }
   }
-  const projectIds = new Set(workspaces.filter(isProjectWorkspace).map((w) => w.id));
-  const coreOverflow = place(sessions.filter((s) => projectIds.has(s.workspaceId)), core, coreLoops);
+  for (const moon of moons) {
+    const extra = place(byMoon.get(moon.id) ?? [], moon, loops, moon.id);
+    if (extra > 0) overflow[moon.id] = extra;
+  }
+  const coreOverflow = place(atCore, core, coreLoops);
 
   return { w, h, core, orbits: Array.from({ length: rings }, (_, i) => moonOrbitRadius(i)), moons, satellites, overflow, coreOverflow };
 }
