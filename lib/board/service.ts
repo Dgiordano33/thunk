@@ -32,9 +32,14 @@ export async function listCanvases(key: string, agentStatus: (board: Board) => C
     const sessions: CanvasSession[] = [{ id: 'main', name: 'Canvas', status: 'idle' }];
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (!entry.isDirectory() || !validId(entry.name)) continue;
-        const board = await readBoard(path.join(root, entry.name)), status = agentStatus(board);
-        if (entry.name === 'main') sessions[0] = { ...sessions[0], name: board.name ?? 'Canvas', status };
-        else sessions.push({ id: entry.name, name: board.name ?? 'Untitled canvas', status });
+        const board = await readBoard(path.join(root, entry.name));
+        const main = entry.name === 'main';
+        const canvas = {
+            id: entry.name, name: board.name ?? (main ? 'Canvas' : 'Untitled canvas'), status: agentStatus(board),
+            ...(board.workspaceId ? { workspaceId: board.workspaceId } : {}),
+        };
+        if (main) sessions[0] = canvas;
+        else sessions.push(canvas);
     }
     return sessions;
 }

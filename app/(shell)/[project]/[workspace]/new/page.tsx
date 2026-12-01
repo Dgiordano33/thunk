@@ -1,10 +1,11 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { workspaceLabel } from "@/components/session/labels";
 import { NewChat } from "@/components/workspace/new-chat";
 import { listSessions } from "@/lib/agent";
 import { env } from "@/lib/env";
 import { getWorkspaceContextBySlugs } from "@/lib/projects";
-import { cardPrompt } from "@/lib/board/card-prompt";
+import { newChatPath } from "@/lib/routes";
+import { listCanvases } from "@/lib/board/service";
 
 export const dynamic = "force-dynamic";
 
@@ -20,21 +21,23 @@ export default async function NewChatPage({ params, searchParams }: PageProps<"/
   const { model, canvas, card } = await searchParams;
   const ctx = await getWorkspaceContextBySlugs(project, workspace);
   if (!ctx) notFound();
+  if (typeof canvas === "string" && typeof card === "string") {
+    redirect(`${newChatPath(ctx.project)}?${new URLSearchParams({ canvas, card })}`);
+  }
   const id = ctx.workspace.id;
   // Carry over the model and mode from the workspace's latest session.
-  const [projectSessions, workspaceSessions] = await Promise.all([
+  const [projectSessions, workspaceSessions, canvases] = await Promise.all([
     listSessions({ projectId: ctx.project.id, limit: 1 }),
     listSessions({ workspaceId: id, limit: 10_000, includeHidden: true }),
+    ctx.workspace.visibility === "project" ? listCanvases(ctx.project.dataKey).catch(() => []) : [],
   ]);
   const [latest] = workspaceSessions;
-  // A chat started from a canvas card, or in a canvas workspace, shares that workspace; other automatic efforts start a new one.
-  const standalone = ctx.workspace.visibility === "project" && typeof canvas !== "string" && !workspaceSessions.some(s => s.origin?.kind === "board");
-  const prompt = typeof canvas === "string" && typeof card === "string" ? await cardPrompt(ctx.project, canvas, card) : undefined;
+  // Chats in a canvas workspace share it even if its only prior session was a regular chat.
+  const standalone = ctx.workspace.visibility === "project" && !canvases.some(c => c.workspaceId === id) && !workspaceSessions.some(s => s.origin?.kind === "board");
 
   return (
     <NewChat
-      key={`${typeof model === "string" ? model : ""}:${prompt ? card : ""}`}
-      initialPrompt={prompt}
+      key={typeof model === "string" ? model : undefined}
       firstSession={projectSessions.length === 0}
       workspaceId={standalone ? undefined : id}
       projectId={standalone ? ctx.project.id : undefined}

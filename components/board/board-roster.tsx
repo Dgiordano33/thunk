@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { ArrowUpRightIcon, CircleIcon, CrosshairIcon, EllipsisIcon, PlusIcon, SquareIcon, UsersRoundIcon } from 'lucide-react';
 import type { Actor, Presence, TurnSummary } from '@/lib/board/types';
+import type { CanvasWorkerReport } from '@/lib/board/worker-reports';
 import { BoardAvatar, BoardButton, BoardHoverCard, BoardPopover } from './board-ui';
 import { agentPaint, presenceRect, turnDescription } from './board-presence';
 import { NeedsYouTray } from './needs-you-tray';
@@ -20,9 +21,10 @@ function AgentMark({ actor, state, color }: { actor: Actor; state: Presence['sta
     </span>;
 }
 
-export function BoardRoster({ members, agents, turns, cards, queued, following, follow, stop, undo, start, canStart }: {
+export function BoardRoster({ members, agents, turns, cards, queued, following, follow, stop, undo, start, canStart, reports }: {
     members: Presence[]; agents: AgentChoice[]; turns: TurnSummary[]; cards: Card[]; queued: number; following: string | null;
     follow: (id: string | null) => void; stop: (id: string) => void; undo: (turnId: string) => void; start: () => void; canStart: boolean;
+    reports: CanvasWorkerReport[];
 }) {
     const liveIds = new Set(members.map(m => m.actor.sessionId)), agentIds = new Set(agents.map(a => a.sessionId));
     const recent = new Map<string, TurnSummary>();
@@ -45,6 +47,16 @@ export function BoardRoster({ members, agents, turns, cards, queued, following, 
             {m.doing && <p className="mt-1 text-xs text-muted-foreground">{m.doing}</p>}
             {m.turn && <p className="mt-1 line-clamp-2 text-xs">{m.turn.ask}</p>}
         </BoardHoverCard>)}
+        {!!reports.length && <BoardPopover title="Worker reports" align="end" className="max-h-[60vh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto" trigger={
+            <BoardButton variant="ghost" size="sm">Worker reports</BoardButton>
+        }>
+            <h2 className="mb-2 font-semibold">Worker reports</h2>
+            {reports.map(report => <details key={report.sessionId} className="border-t py-2">
+                <summary className="cursor-pointer font-medium">{report.title}</summary>
+                <p className="my-2 text-xs wrap-anywhere whitespace-pre-wrap">{report.body}</p>
+                <BoardButton variant="ghost" size="xs" render={<Link href={report.href}/>}>Open session<ArrowUpRightIcon/></BoardButton>
+            </details>)}
+        </BoardPopover>}
         <BoardPopover title="Canvas agents" align="end" className="w-84 max-w-[calc(100vw-2rem)]" trigger={
             <BoardButton variant="ghost" size={ordered.length ? 'icon-sm' : 'sm'} aria-label="Canvas agents">
                 {ordered.length ? <EllipsisIcon/> : <><UsersRoundIcon/>Agents</>}

@@ -13,5 +13,5 @@ export type SearchResult = { id: string; label: string; detail: string; href: st
 export type UsageEntry = { sessionId: string; seq: number; ts: number; costUsd: number };
 export type UsageSummary = { total: number; days: { name: string; cost: number }[]; workspaces: { id: string; cost: number }[] };
 /** A canvas agent's live status; canvases whose agent isn't live are idle and left out. */
-export type CanvasActivity = { projectId: string; boardId: string; status: CanvasStatus };
+export type CanvasActivity = { projectId: string; boardId: string; status: CanvasStatus; agents: { id: string; state: "working" | "waiting" }[] };
 export type ActivityResponse = { sessions: ActivitySession[]; runs: RoutineRunActivity[]; deliveries: WorkspaceDelivery[]; canvases: CanvasActivity[] };

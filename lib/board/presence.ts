@@ -83,8 +83,12 @@ function roomStatus(r: Room): CanvasStatus {
     return canvasStatus([...r.members.values()].map(m => m.presence.state));
 }
 
-export function activeCanvasStatuses() {
-    return [...rooms.values()].map(r => ({ ...r.address, status: roomStatus(r) }));
+export function activeCanvasStatuses(): import('@/lib/ambient/types').CanvasActivity[] {
+    return [...rooms.values()].map(r => ({
+        ...r.address, status: roomStatus(r),
+        agents: [...r.members.values()].flatMap(({ presence: { actor, state } }) =>
+            actor.role === 'canvas' && (state === 'working' || state === 'waiting') ? [{ id: actor.sessionId, state }] : []),
+    }));
 }
 
 export function setBoardQueue(address: BoardAddress, queued: number) {

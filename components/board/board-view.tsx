@@ -46,8 +46,9 @@ const makeDoc = (at: Point, markdown = ''): Card => ({
     markdown, baselineMarkdown: '', comments: [], strokes: [], sentAt: null,
 });
 
-export function BoardView({ projectId, slug, initial, boardId, sessions, model: initialModel, focusCard, chatWorkspace }: {
-    projectId: string; chatWorkspace?: string; boardId: string; sessions: CanvasSession[]; slug: string;
+export function BoardView({ projectId, slug, initial, boardId, sessions, model: initialModel, focusCard, reports }: {
+    projectId: string; boardId: string; sessions: CanvasSession[]; slug: string;
+    reports: React.ComponentProps<typeof BoardRoster>['reports'];
     model: string; focusCard?: string; initial: Snapshot;
 }) {
     const router = useRouter(), base = boardBase(projectId, boardId);
@@ -428,7 +429,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
             const project = { slug }, label = itemLabel(card);
             const text = card.markdown.trim(), back = `From the canvas “${title}”: [${label}](${canvasPath(project, boardId, card.id)})`;
             if (action === 'session') {
-                router.push(`${newChatPath(project, chatWorkspace ? { slug: chatWorkspace } : undefined)}?${new URLSearchParams({ canvas: boardId, card: card.id })}`);
+                router.push(`${newChatPath(project)}?${new URLSearchParams({ canvas: boardId, card: card.id })}`);
             } else if (action === 'task') {
                 const { task } = await boardRequest<{ task: { title: string } }>('/api/tasks', 'POST', { projectId, title: label.slice(0, 200), body: [text.slice(0, 19000), back].filter(Boolean).join('\n\n') });
                 toast('Task created', { description: task.title, action: { label: 'Open tasks', onClick: () => router.push(projectSectionPath(`/${slug}`, 'tasks')) } });
@@ -542,7 +543,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
                 </div>
             </BoardPopover>
         </div>
-        <BoardRoster members={members} agents={agents} turns={turns} cards={cards} queued={presence.queued}
+        <BoardRoster members={members} agents={agents} turns={turns} cards={cards} queued={presence.queued} reports={reports}
             following={following} follow={follow} stop={id => { void api.control(id, { action: 'close' }).catch(fail); }}
             undo={id => void undoTurn(id)} canStart={selection.length > 0} start={() => openAsk(true)}/>
         <BoardDock tool={tool} choose={choose} pending={pending} ask={() => openAsk()} settings={settings} setSettings={setSettings}

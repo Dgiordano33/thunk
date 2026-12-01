@@ -112,12 +112,12 @@ function MockPlanet({ base, name, ws }: { base: string; name: string; ws?: strin
   const sessions = SESSIONS.map((s, i) => ({ ...s, id: `s${i}`, workspaceId: s.ws, createdAt: ago(((SESSIONS.length - i) * 5 * hour) / day) }));
   const layout = layoutPlanet(WORKSPACES, sessions);
   const moons: PlanetMoon[] = layout.moons.map((m) => {
-    const w = WORKSPACES.find((x) => x.id === m.workspaceId)!;
-    return { id: w.id, label: w.label, branch: w.branch, sessionCount: sessions.filter((s) => s.ws === w.id).length, overflow: layout.overflow[w.id] ?? 0, lastActivityAt: ago(0.2), x: m.x, y: m.y };
+    const w = WORKSPACES.find((x) => x.id === m.id)!;
+    return { id: w.id, label: w.label, branch: w.branch, sessionCount: sessions.filter((s) => s.ws === w.id).length, overflow: layout.overflow[w.id] ?? 0, x: m.x, y: m.y };
   });
   const satellites: PlanetSatellite[] = sessions.flatMap((s) => {
     const p = layout.satellites[s.id];
-    return p ? [{ id: s.id, workspaceId: s.ws, title: s.title, model: "claude-opus", createdAt: s.createdAt, costUsd: s.cost, step: spendStep(s.cost), closed: !!s.closed, ...p }] : [];
+    return p ? [{ id: s.id, title: s.title, model: "claude-opus", createdAt: s.createdAt, costUsd: s.cost, step: spendStep(s.cost), closed: !!s.closed, ...p }] : [];
   });
   const live = Object.fromEntries(sessions.map((s) => [s.id, { status: s.closed ? "closed" : s.status ?? "idle", pending: s.pending ?? 0 }]));
   const sections: PlanetSection[] = [

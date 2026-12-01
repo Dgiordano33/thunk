@@ -87,7 +87,7 @@ export type Card = {
 };
 /** What a canvas's agent is doing: working, waiting on you, or neither. */
 export type CanvasStatus = 'idle' | 'running' | 'waiting';
-export type CanvasSession = { id: string; name: string; status: CanvasStatus };
+export type CanvasSession = { id: string; name: string; status: CanvasStatus; workspaceId?: string };
 export type Edge = { id: string; source: string; target: string; label?: string; by?: Actor };
 export type CanvasAgent = {
     id: string;
