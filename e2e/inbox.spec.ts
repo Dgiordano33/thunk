@@ -37,6 +37,16 @@ test('quick context explains a request and a typed reply answers the agent witho
     // Quick context: where it came from, what was asked, what it needs, and the last exchange.
     const card = page.locator('[data-notification]', { hasText: 'Allow Bash?' });
     await expect(card).toBeVisible({ timeout: 60000 });
+    const toggle = card.getByRole('heading').getByRole('button', { name: /Allow Bash\?/ });
+    const allow = card.getByRole('button', { name: 'Allow', exact: true });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(allow).toBeHidden();
+    await page.screenshot({ path: `${SHOTS}/collapsed-decisions.png` });
+    await card.focus();
+    await page.keyboard.press('Enter');
+    await expect(allow).toBeVisible();
+    await toggle.click();
+    await expect(allow).toBeHidden();
     await card.focus();
     await page.keyboard.press('c');
     const context = card.getByRole('region', { name: /Quick context/ });
@@ -52,6 +62,10 @@ test('quick context explains a request and a typed reply answers the agent witho
 
     // A typed reply to a permission denies it with the note.
     await context.getByRole('textbox').fill('Run only the inbox spec instead.');
+    await toggle.click();
+    await expect(context).toBeHidden();
+    await toggle.click();
+    await expect(context.getByRole('textbox')).toHaveValue('Run only the inbox spec instead.');
     await context.getByRole('button', { name: 'Deny with note' }).click();
     await expect(page.getByText('Denied with your note', { exact: true })).toBeVisible();
     await expect(page.locator('article[data-notification]', { hasText: 'Allow Bash?' }).getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
