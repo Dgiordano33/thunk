@@ -11,10 +11,11 @@ import {
   GitCompareIcon, GitMergeIcon, GitPullRequestIcon, HourglassIcon, InboxIcon, MessageSquareIcon, PanelBottomIcon, ReplyIcon, RocketIcon, ShieldQuestionIcon, SquareCheckIcon, SquareIcon, XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { CivPanel } from "@/components/world/civ-panel";
 import { PixelIcon } from "@/components/world/pixel-icon";
 import { OrbitMark } from "@/components/space/orbit-mark";
@@ -70,6 +71,7 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
   const [pending, setPending] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [openCards, setOpenCards] = useState<Set<string>>(() => new Set());
   const [reviewing, setReviewing] = useState<Set<string>>(() => new Set());
   const [context, setContext] = useState<Set<string>>(() => new Set());
   const [replyTo, setReplyTo] = useState<string | null>(null);
@@ -149,6 +151,7 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     const next = nextDecision(from.decisions, from.id, now);
     // The answered item drops to Earlier; close its panel there so the list stays quiet.
     setContext((s) => { const open = new Set(s); open.delete(from.id); if (next) open.add(next); return open; });
+    setOpenCards((s) => { const cards = new Set(s); cards.delete(from.id); if (next) cards.add(next); return cards; });
     if (!next) { setAnnouncement("No more decisions."); return; }
     setActiveId(next);
     pendingFocus.current = next;
@@ -211,7 +214,11 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
   }
   const toggleContext = (id: string) => setContext((s) => { const next = new Set(s); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   /** Open an item's context with the cursor in its reply box. */
-  const openReply = (id: string) => { setContext((s) => new Set([...s, id])); setReplyTo(id); };
+  const openReply = (id: string) => {
+    setContext((s) => new Set([...s, id]));
+    setOpenCards((s) => new Set([...s, id]));
+    setReplyTo(id);
+  };
   const clearReplyTo = useCallback(() => setReplyTo(null), []);
   const contextPanel = (n: Notification, lead: string) => context.has(n.id) && n.sessionId && (
     <QuickContext n={n} lead={lead} focusReply={replyTo === n.id} onFocused={clearReplyTo} onSend={() => armAdvance(n)} onSendFailed={() => disarm(n)}
@@ -233,13 +240,16 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     const row = rows[index];
     const id = row.dataset.id!;
     const onRow = target === row;
+    const disclosure = row.querySelector<HTMLButtonElement>("[data-card-trigger]");
+    const collapsed = disclosure?.getAttribute("aria-expanded") === "false";
     const move = (to: number) => { e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, to))].focus(); };
     if (e.key === "j" || e.key === "ArrowDown") move(index + 1);
     else if (e.key === "k" || e.key === "ArrowUp") move(index - 1);
     else if (e.key === "Home" && onRow) move(0);
     else if (e.key === "End" && onRow) move(rows.length - 1);
-    else if (e.key === "o" || e.key === "Enter" && onRow) { e.preventDefault(); row.querySelector<HTMLElement>("[data-open]")?.click(); }
+    else if (e.key === "o" || e.key === "Enter" && onRow) { e.preventDefault(); (e.key === "Enter" && disclosure ? disclosure : row.querySelector<HTMLElement>("[data-open]"))?.click(); }
     else if (/^[1-9]$/.test(e.key)) {
+      if (collapsed) return;
       const button = row.querySelector<HTMLButtonElement>(`[data-action="${e.key}"]`);
       if (!button || button.disabled) return;
       e.preventDefault();
@@ -248,7 +258,11 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     else if (e.key === "c" || e.key === "r") {
       if (!visible.find((v) => v.id === id)?.sessionId) return;
       e.preventDefault();
-      if (e.key === "c") toggleContext(id); else openReply(id);
+      if (e.key === "r") openReply(id);
+      else if (collapsed) {
+        setOpenCards((s) => new Set([...s, id]));
+        setContext((s) => new Set([...s, id]));
+      } else toggleContext(id);
     }
     else if (e.key === "x" || e.key === " " && onRow) { const n = visible.find((v) => v.id === id); if (!n || !isDismissable(n)) return; e.preventDefault(); toggleSelect(id); }
     else if (e.key === "e") {
@@ -284,10 +298,54 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     <Hint label="Dismiss" keys="e"><Button data-dismiss size="icon" variant="ghost" tabIndex={active ? 0 : -1} className={cn("text-muted-foreground shrink-0", RING)} aria-label={`Dismiss “${lead}”`} disabled={pending.has(n.id)} onClick={() => void dismiss([n.id], `“${lead}”`)}><XIcon /></Button></Hint>
   );
 
-  /** A decision: the agent is blocked until someone answers. Full card, one attention edge, actions inline. */
-  const decisionCard = (n: Notification) => {
+  const renderCard = (n: Notification, label: string, lead: string, source: string, Icon: LucideIcon, body: React.ReactNode) => {
+    const open = openCards.has(n.id);
+    return (
+      <Collapsible key={n.id} asChild open={open} onOpenChange={(next) => setOpenCards((current) => {
+        const cards = new Set(current);
+        if (next) cards.add(n.id); else cards.delete(n.id);
+        return cards;
+      })}>
+        <article {...rowProps(n, `${label}: ${lead}`)} className={cn(
+          "bg-background min-w-0 rounded-sm border outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          n.urgency === "action" && "border-l-2 border-l-[var(--status-attention)]",
+          selected.has(n.id) && "bg-accent/40",
+        )}>
+          <h3>
+            <CollapsibleTrigger data-card-trigger="" tabIndex={n.id === focusId ? 0 : -1}
+              className={cn("group/card hover:bg-muted/40 flex w-full min-w-0 cursor-pointer items-start gap-3 rounded-sm px-4 py-3 text-left outline-none sm:gap-4 sm:px-5", RING)}>
+              <span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-sm",
+                n.urgency === "action" ? "bg-[var(--status-attention-soft)] text-[var(--status-attention-ink)]" : "bg-muted text-muted-foreground")}>
+                <Icon aria-hidden="true" className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">
+                  <span className="text-foreground/80 shrink-0 font-medium">{label}</span>
+                  <span aria-hidden="true" className="text-muted-foreground/50">/</span>
+                  <span className="truncate" title={source}>{source}</span>
+                  <time className="ml-auto shrink-0 tabular-nums" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>
+                </span>
+                <span className="mt-0.5 block truncate text-[15px] leading-relaxed font-medium group-aria-expanded/card:whitespace-normal group-aria-expanded/card:break-words" title={lead}>{lead}</span>
+              </span>
+              <ChevronRightIcon aria-hidden="true" className="text-muted-foreground mt-2 size-4 shrink-0 group-aria-expanded/card:rotate-90" />
+            </CollapsibleTrigger>
+          </h3>
+          <CollapsibleContent forceMount hidden={!open} className="min-w-0 px-4 pb-4 sm:pr-5 sm:pl-[4.25rem]">
+            {body}
+            <Activity mode={open ? "visible" : "hidden"}>{contextPanel(n, lead)}</Activity>
+          </CollapsibleContent>
+        </article>
+      </Collapsible>
+    );
+  };
+  const cardSource = (n: Notification) => {
     const project = projects.find((p) => p.id === n.projectId);
     const workspace = project?.workspaces.find((w) => w.id === n.workspaceId);
+    return `${project?.name || "Top level"}${workspace ? ` · ${workspace.name}` : ""}`;
+  };
+
+  /** A decision: the agent is blocked until someone answers. Full card, one attention edge, actions inline. */
+  const decisionCard = (n: Notification) => {
     const { lead, detail } = describe(n);
     const active = n.id === focusId;
     const Icon = iconFor(n);
@@ -297,86 +355,48 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     const more = n.actions.length - options.length;
     const busy = pending.has(n.id);
     const tab = active ? 0 : -1;
-    return (
-      <article key={n.id} {...rowProps(n, `${NOTIFICATION_LABELS[n.kind]}: ${lead}`)} className={cn(
-        "bg-background relative min-w-0 rounded-sm border border-l-2 border-l-[var(--status-attention)] px-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5",
-        selected.has(n.id) && "bg-accent/40",
-      )}>
-        <div className="flex gap-3 sm:gap-4">
-          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-sm bg-[var(--status-attention-soft)] text-[var(--status-attention-ink)]"><Icon aria-hidden="true" className="size-4" /></span>
-          <div className="min-w-0 flex-1">
-            <div className="text-muted-foreground mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-              <span className="text-foreground/80 font-medium">{NOTIFICATION_LABELS[n.kind]}</span>
-              <span aria-hidden="true" className="text-muted-foreground/50">/</span>
-              <span className="truncate">{project?.name || "Top level"}{workspace ? ` · ${workspace.name}` : ""}</span>
-              <time className="ml-auto shrink-0 tabular-nums" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>
-            </div>
-            <h3 className="text-[15px] leading-relaxed font-medium break-words">{lead}</h3>
-            {detail && isPlan && open && <div className="doc-prose bg-muted/30 mt-3 max-h-[60vh] overflow-auto rounded-sm border p-4 text-sm"><MessageResponse>{detail}</MessageResponse></div>}
-            {detail && !isPlan && <details className="group/detail mt-1.5">
-              <summary className={cn("text-muted-foreground flex cursor-pointer list-none items-start gap-1 rounded-sm text-xs leading-relaxed outline-none [&::-webkit-details-marker]:hidden", RING)} tabIndex={tab}>
-                <ChevronRightIcon aria-hidden="true" className="mt-0.5 size-3 shrink-0 group-open/detail:rotate-90" />
-                <span className={cn("line-clamp-2 group-open/detail:hidden", n.kind === "permission" && "font-mono")}>{detail}</span>
-                <span className="hidden group-open/detail:inline">Hide details</span>
-              </summary>
-              <p className={cn("bg-muted/40 mt-2 max-h-72 overflow-auto rounded-sm border p-3 leading-relaxed whitespace-pre-wrap break-words", n.kind === "permission" ? "font-mono text-xs" : "text-sm")}>{detail}</p>
-            </details>}
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              {isPlan && !open && <Hint label="Review plan" keys="1"><Button data-action="1" tabIndex={tab} className={RING} onClick={() => setReviewing((s) => new Set([...s, n.id]))}>Review plan</Button></Hint>}
-              {(!isPlan || open) && options.map((action, i) => (
-                <Hint key={i} label={action.label} keys={String(i + 1)}>
-                  <Button data-action={i + 1} tabIndex={tab} className={RING} variant={n.kind === "question" || i > 0 ? "outline" : "default"} disabled={busy} onClick={() => void act(n, action)}>{action.label}</Button>
-                </Hint>
-              ))}
-              {isPlan && open && <Button tabIndex={tab} variant="ghost" className={RING} onClick={() => setReviewing((s) => { const next = new Set(s); next.delete(n.id); return next; })}>Hide plan</Button>}
-              {n.sessionId && <Button data-reply tabIndex={tab} variant={n.actions.length ? "ghost" : "default"} className={RING} onClick={() => openReply(n.id)}><ReplyIcon aria-hidden="true" />{n.kind === "question" && !n.actions.length ? "Answer" : "Reply"}</Button>}
-              {contextButton(n, active, lead, true)}
-              <Button asChild tabIndex={tab} variant={n.actions.length || n.sessionId ? "ghost" : "default"} className={RING}>
-                <OpenLink n={n} data-open="">{more > 0 ? `${more} more options in session` : destination(n)}<ArrowUpRightIcon aria-hidden="true" /></OpenLink>
-              </Button>
-              <span className="ml-auto flex items-center gap-1">{selectBox(n, active, lead)}{dismissButton(n, active, lead)}</span>
-            </div>
-            {contextPanel(n, lead)}
-          </div>
-        </div>
-      </article>
-    );
+    return renderCard(n, NOTIFICATION_LABELS[n.kind], lead, cardSource(n), Icon, <>
+      {detail && isPlan && open && <div className="doc-prose bg-muted/30 mt-3 max-h-[60vh] overflow-auto rounded-sm border p-4 text-sm"><MessageResponse>{detail}</MessageResponse></div>}
+      {detail && !isPlan && <details className="group/detail mt-1.5">
+        <summary className={cn("text-muted-foreground flex cursor-pointer list-none items-start gap-1 rounded-sm text-xs leading-relaxed outline-none [&::-webkit-details-marker]:hidden", RING)} tabIndex={tab}>
+          <ChevronRightIcon aria-hidden="true" className="mt-0.5 size-3 shrink-0 group-open/detail:rotate-90" />
+          <span className={cn("line-clamp-2 group-open/detail:hidden", n.kind === "permission" && "font-mono")}>{detail}</span>
+          <span className="hidden group-open/detail:inline">Hide details</span>
+        </summary>
+        <p className={cn("bg-muted/40 mt-2 max-h-72 overflow-auto rounded-sm border p-3 leading-relaxed whitespace-pre-wrap break-words", n.kind === "permission" ? "font-mono text-xs" : "text-sm")}>{detail}</p>
+      </details>}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {isPlan && !open && <Hint label="Review plan" keys="1"><Button data-action="1" tabIndex={tab} className={RING} onClick={() => setReviewing((s) => new Set([...s, n.id]))}>Review plan</Button></Hint>}
+        {(!isPlan || open) && options.map((action, i) => (
+          <Hint key={i} label={action.label} keys={String(i + 1)}>
+            <Button data-action={i + 1} tabIndex={tab} className={RING} variant={n.kind === "question" || i > 0 ? "outline" : "default"} disabled={busy} onClick={() => void act(n, action)}>{action.label}</Button>
+          </Hint>
+        ))}
+        {isPlan && open && <Button tabIndex={tab} variant="ghost" className={RING} onClick={() => setReviewing((s) => { const next = new Set(s); next.delete(n.id); return next; })}>Hide plan</Button>}
+        {n.sessionId && <Button data-reply tabIndex={tab} variant={n.actions.length ? "ghost" : "default"} className={RING} onClick={() => openReply(n.id)}><ReplyIcon aria-hidden="true" />{n.kind === "question" && !n.actions.length ? "Answer" : "Reply"}</Button>}
+        {contextButton(n, active, lead, true)}
+        <Button asChild tabIndex={tab} variant={n.actions.length || n.sessionId ? "ghost" : "default"} className={RING}>
+          <OpenLink n={n} data-open="">{more > 0 ? `${more} more options in session` : destination(n)}<ArrowUpRightIcon aria-hidden="true" /></OpenLink>
+        </Button>
+        <span className="ml-auto flex items-center gap-1">{selectBox(n, active, lead)}{dismissButton(n, active, lead)}</span>
+      </div>
+    </>);
   };
   /** Finished work with changes: what changed, the trial merge and the pull request, each with its next step. */
   const reviewCard = (n: Notification) => {
-    const project = projects.find((p) => p.id === n.projectId);
-    const workspace = project?.workspaces.find((w) => w.id === n.workspaceId);
     const { lead } = describe(n);
     const active = n.id === focusId;
     const tab = active ? 0 : -1;
-    return (
-      <article key={n.id} {...rowProps(n, `${NOTIFICATION_LABELS[n.kind]}: ${lead}`)} className={cn(
-        "bg-background relative min-w-0 rounded-sm border border-l-2 border-l-[var(--status-attention)] px-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5",
-        selected.has(n.id) && "bg-accent/40",
-      )}>
-        <div className="flex gap-3 sm:gap-4">
-          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-sm bg-[var(--status-attention-soft)] text-[var(--status-attention-ink)]"><GitCompareIcon aria-hidden="true" className="size-4" /></span>
-          <div className="min-w-0 flex-1">
-            <div className="text-muted-foreground mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-              <span className="text-foreground/80 font-medium">{NOTIFICATION_LABELS[n.kind]}</span>
-              <span aria-hidden="true" className="text-muted-foreground/50">/</span>
-              <span className="truncate">{project?.name || "Top level"}{workspace ? ` · ${workspace.name}` : ""}</span>
-              <time className="ml-auto shrink-0 tabular-nums" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>
-            </div>
-            <h3 className="text-[15px] leading-relaxed font-medium break-words">{lead}</h3>
-            {n.sessionId && n.workspaceId && <ReviewParts sessionId={n.sessionId} workspaceId={n.workspaceId} summary={reportSummary(n.detail)} tab={tab} onChanged={() => void refreshNotifications()} />}
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              {n.sessionId && <Button data-reply tabIndex={tab} variant="ghost" className={RING} onClick={() => openReply(n.id)}><ReplyIcon aria-hidden="true" />Reply</Button>}
-              {contextButton(n, active, lead, true)}
-              <Button asChild tabIndex={tab} variant="ghost" className={RING}><OpenLink n={n} data-open="">{destination(n)}<ArrowUpRightIcon aria-hidden="true" /></OpenLink></Button>
-              <span className="ml-auto flex items-center gap-1">{selectBox(n, active, lead)}{dismissButton(n, active, lead)}</span>
-            </div>
-            <p className="text-muted-foreground mt-2 text-xs">Work completed is not merged. Dismissing files the card; it doesn’t open a PR or merge anything.</p>
-            {contextPanel(n, lead)}
-          </div>
-        </div>
-      </article>
-    );
+    return renderCard(n, NOTIFICATION_LABELS[n.kind], lead, cardSource(n), GitCompareIcon, <>
+      <Activity mode={openCards.has(n.id) ? "visible" : "hidden"}>{n.sessionId && n.workspaceId && <ReviewParts sessionId={n.sessionId} workspaceId={n.workspaceId} summary={reportSummary(n.detail)} tab={tab} onChanged={() => void refreshNotifications()} />}</Activity>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {n.sessionId && <Button data-reply tabIndex={tab} variant="ghost" className={RING} onClick={() => openReply(n.id)}><ReplyIcon aria-hidden="true" />Reply</Button>}
+        {contextButton(n, active, lead, true)}
+        <Button asChild tabIndex={tab} variant="ghost" className={RING}><OpenLink n={n} data-open="">{destination(n)}<ArrowUpRightIcon aria-hidden="true" /></OpenLink></Button>
+        <span className="ml-auto flex items-center gap-1">{selectBox(n, active, lead)}{dismissButton(n, active, lead)}</span>
+      </div>
+      <p className="text-muted-foreground mt-2 text-xs">Work completed is not merged. Dismissing files the card; it doesn’t open a PR or merge anything.</p>
+    </>);
   };
   /** A ready thought: what you said, what the worker assumed and did, and the one step it held back. */
   const thoughtCard = (n: Notification, row: Capture) => {
@@ -389,29 +409,22 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     const chief = !row.task_id && Boolean(row.project_id && row.session_id);
     const kind = chief ? "Chief · Answered" : "Result ready";
     const focusReply = (e: React.MouseEvent<HTMLElement>) => e.currentTarget.closest("article")?.querySelector<HTMLInputElement>("[data-redirect]")?.focus();
-    return (
-      <article key={n.id} {...rowProps(n, `${kind}: ${lead}`)} className={cn("bg-background relative min-w-0 rounded-sm border px-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5", n.urgency === "action" && "border-l-2 border-l-[var(--status-attention)]")}>
-        <div className="text-muted-foreground mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-          <span className="text-foreground/80 font-medium">{kind}</span>
-          <span aria-hidden="true" className="text-muted-foreground/50">/</span>
-          <span className="truncate">{project?.name || "Home"}{row.mode === "scout" ? " · scout" : ""}</span>
-          <time className="ml-auto shrink-0 tabular-nums" dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString()}>{relativeTime(n.createdAt)}</time>
-        </div>
-        <h3 className="text-[15px] leading-relaxed font-medium break-words">{lead}</h3>
+    const source = `${project?.name || "Home"}${row.mode === "scout" ? " · scout" : ""}`;
+    return renderCard(n, kind, lead, source, BrainIcon, <>
+      <Activity mode={row.mode === "worktree" && !openCards.has(n.id) ? "hidden" : "visible"}>
         <ThoughtReview row={row} tab={tab} pending={captures.pending.has(row.id)} onRedirect={(text) => go("redirect", text)} />
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          {row.next_step && <Hint label="Go ahead" keys="1"><Button data-action="1" tabIndex={tab} className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("continue")}>{`Go ahead: ${row.next_step}`}</Button></Hint>}
-          {chief && !row.next_step && <Hint label="Close conversation" keys="1"><Button data-action="1" tabIndex={tab} className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("close")}>Close conversation</Button></Hint>}
-          <Hint label="Reply" keys="2"><Button data-action="2" tabIndex={tab} variant="outline" className={RING} onClick={focusReply}>Reply</Button></Hint>
-          <Hint label="Discard" keys="3"><Button data-action="3" tabIndex={tab} variant={chief ? "ghost" : "outline"} className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("discard")}>Discard</Button></Hint>
-          {(!chief || row.next_step) && <Button tabIndex={tab} variant="ghost" className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("close")}>Close conversation</Button>}
-          {contextButton(n, active, lead, true)}
-          {row.session_id && row.workspace_id && <Button asChild tabIndex={tab} variant="ghost" className={RING}><Link data-open="" href={`/w/${row.workspace_id}/s/${row.session_id}`}>{chief ? "Open the chief" : "Open session"}<ArrowUpRightIcon aria-hidden="true" /></Link></Button>}
-        </div>
-        <p className="text-muted-foreground mt-2 text-xs">Closing files this conversation. It does not approve a next step, complete tasks, or merge changes.</p>
-        {contextPanel(n, lead)}
-      </article>
-    );
+      </Activity>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {row.next_step && <Hint label="Go ahead" keys="1"><Button data-action="1" tabIndex={tab} className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("continue")}>{`Go ahead: ${row.next_step}`}</Button></Hint>}
+        {chief && !row.next_step && <Hint label="Close conversation" keys="1"><Button data-action="1" tabIndex={tab} className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("close")}>Close conversation</Button></Hint>}
+        <Hint label="Reply" keys="2"><Button data-action="2" tabIndex={tab} variant="outline" className={RING} onClick={focusReply}>Reply</Button></Hint>
+        <Hint label="Discard" keys="3"><Button data-action="3" tabIndex={tab} variant={chief ? "ghost" : "outline"} className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("discard")}>Discard</Button></Hint>
+        {(!chief || row.next_step) && <Button tabIndex={tab} variant="ghost" className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("close")}>Close conversation</Button>}
+        {contextButton(n, active, lead, true)}
+        {row.session_id && row.workspace_id && <Button asChild tabIndex={tab} variant="ghost" className={RING}><Link data-open="" href={`/w/${row.workspace_id}/s/${row.session_id}`}>{chief ? "Open the chief" : "Open session"}<ArrowUpRightIcon aria-hidden="true" /></Link></Button>}
+      </div>
+      <p className="text-muted-foreground mt-2 text-xs">Closing files this conversation. It does not approve a next step, complete tasks, or merge changes.</p>
+    </>);
   };
   /** A one-line row for follow-ups and history: lead text, mono metadata, one named link out. */
   const lineRow = (n: Notification, withProject: boolean, fold?: { count: number; open: boolean; nested?: boolean }) => {
@@ -593,7 +606,7 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
             }}>Load earlier notifications</Button>}
           </div>
           <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
-          <footer className="text-muted-foreground hidden shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t px-5 py-2.5 text-[11px] sm:px-8 md:flex"><span><Kbd>j</Kbd> / <Kbd>k</Kbd> move</span><span><Kbd>x</Kbd> select</span><span><Kbd>e</Kbd> dismiss</span><span><Kbd>o</Kbd> open</span><span><Kbd>1</Kbd>–<Kbd>4</Kbd> answer</span><span><Kbd>c</Kbd> context</span><span><Kbd>r</Kbd> reply</span><span className="ml-auto">Shortcuts work while the list has focus</span></footer>
+          <footer className="text-muted-foreground hidden shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t px-5 py-2.5 text-[11px] sm:px-8 md:flex"><span><Kbd>j</Kbd> / <Kbd>k</Kbd> move</span><span><Kbd>x</Kbd> select</span><span><Kbd>e</Kbd> dismiss</span><span><Kbd>o</Kbd> open source</span><span><Kbd>Enter</Kbd> toggle card</span><span><Kbd>1</Kbd>–<Kbd>4</Kbd> answer</span><span><Kbd>c</Kbd> context</span><span><Kbd>r</Kbd> reply</span><span className="ml-auto">Shortcuts work while the list has focus</span></footer>
         </div>
       </CivPanel>
       <AlertDialog open={Boolean(confirm)} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
