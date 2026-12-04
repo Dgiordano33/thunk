@@ -6,6 +6,7 @@ import { AddProjectForm } from "@/components/home/add-project-form";
 import { SystemMap } from "@/components/space/system-map";
 import { CivPanel } from "@/components/world/civ-panel";
 import { VanillaProjects } from "@/components/vanilla/projects";
+import { ArchivedProjects } from "@/components/project/archived-projects";
 import { hasDatabase } from "@/lib/db/server";
 import { getLook } from "@/lib/look.server";
 import { getPlanetPositions } from "@/lib/world/positions.server";
@@ -16,16 +17,19 @@ export const dynamic = "force-dynamic";
 // Solar keeps its map; Vanilla lists projects with their live status.
 export default async function Home() {
   const [projects, look, positions, sidebarProjects] = await Promise.all([listProjects().catch(() => []), getLook(), getPlanetPositions(), loadSidebarProjects()]);
-  const mobile = <ProjectList projects={sidebarProjects} />;
-  if (look === "vanilla") return <ResponsiveView mobile={mobile}><VanillaProjects projects={sidebarProjects} durable={hasDatabase()} /></ResponsiveView>;
+  const archived = projects.filter(p => p.archived).map(({ id, name, slug }) => ({ id, name, slug }));
+  const active = projects.filter(p => !p.archived);
+  const mobile = <ProjectList projects={sidebarProjects} archived={archived} />;
+  if (look === "vanilla") return <ResponsiveView mobile={mobile}><VanillaProjects projects={sidebarProjects} archived={archived} durable={hasDatabase()} /></ResponsiveView>;
 
   const overlay = (
     <>
       <MapLegend />
-      {projects.length === 0 && (
+      {archived.length > 0 && <ArchivedProjects projects={archived} className="absolute bottom-5 left-4 z-20" />}
+      {active.length === 0 && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
           <CivPanel parchment className="pointer-events-auto w-full max-w-sm" bodyClassName="flex flex-col items-center px-6 py-6 text-center">
-            <h2 className="pixel text-2xl world:text-2xl">Add your first project</h2>
+            <h2 className="pixel text-2xl world:text-2xl">{archived.length ? "No active projects" : "Add your first project"}</h2>
             <p className="mt-2 mb-5 text-sm opacity-80">
               Every project becomes a planet on this map. Clone a repo, open a folder, or start something new.
             </p>
@@ -41,5 +45,5 @@ export default async function Home() {
     </>
   );
 
-  return <ResponsiveView mobile={mobile}><SystemMap projects={projects} positions={positions}>{overlay}</SystemMap></ResponsiveView>;
+  return <ResponsiveView mobile={mobile}><SystemMap projects={active} positions={positions}>{overlay}</SystemMap></ResponsiveView>;
 }

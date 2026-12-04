@@ -2,14 +2,15 @@
 import Link from "next/link";
 import { ChiefPanel } from "@/components/project/chief-panel";
 import { NewWorkspaceButton } from "@/components/project/new-workspace-button";
-import type { Project } from "@/lib/projects/types";
-import type { TownFarmhouse } from "@/components/town/town-view";
+import { WorkspaceMenu } from "@/components/workspace/workspace-menu";
+import { workspaceLabel } from "@/components/session/labels";
+import type { Project, WorkspaceSummary } from "@/lib/projects/types";
 import { newChatPath, projectSectionPath } from "@/lib/routes";
 import { useAmbient } from "@/lib/store/ambient-store";
 
 export function ProjectHome({ project, workspaces, closeHref, counts }: {
   project: Project;
-  workspaces: TownFarmhouse[];
+  workspaces: WorkspaceSummary[];
   closeHref: string;
   counts: Record<string, number | undefined>;
 }) {
@@ -27,11 +28,14 @@ export function ProjectHome({ project, workspaces, closeHref, counts }: {
           const waiting = activity.some(s => s.pending > 0);
           const running = activity.some(s => s.status === "running");
           return (
-            <Link className="block rounded-lg border bg-background p-4" key={w.id} href={`${closeHref}?ws=${w.id}`}>
-              <strong>{w.label}</strong>
-              <p className="break-words text-sm">{[w.branch, `${w.sessionCount} ${w.sessionCount === 1 ? "session" : "sessions"}`].filter(Boolean).join(" · ")}</p>
-              <p className="mt-1 text-sm"><span className={waiting ? "text-amber-600" : running ? "text-emerald-600" : "text-muted-foreground"}>●</span> {waiting ? "Waiting" : running ? "Running" : "Idle"}</p>
-            </Link>
+            <div className="flex items-start gap-2 rounded-lg border bg-background p-4" key={w.id}>
+              <Link className="min-w-0 flex-1" href={`${closeHref}?ws=${w.id}`}>
+                <strong>{workspaceLabel(w)}</strong>
+                <p className="break-words text-sm">{[w.branch, `${w.sessionCount} ${Number(w.sessionCount) === 1 ? "session" : "sessions"}`].filter(Boolean).join(" · ")}</p>
+                <p className="mt-1 text-sm"><span className={waiting ? "text-amber-600" : running ? "text-emerald-600" : "text-muted-foreground"}>●</span> {waiting ? "Waiting" : running ? "Running" : "Idle"}</p>
+              </Link>
+              <WorkspaceMenu project={project} workspace={w} label={workspaceLabel(w)} className="min-h-11 min-w-11" />
+            </div>
           );
         })}
       </div>

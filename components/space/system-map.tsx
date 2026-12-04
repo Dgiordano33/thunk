@@ -4,6 +4,7 @@ import { RotateCcwIcon } from "lucide-react";
 import { IntentLink as Link } from "@/components/navigation/intent-link";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ProjectDetailsLink } from "@/components/project/project-details-link";
+import { ProjectMenu } from "@/components/project/project-menu";
 import { CONTROL_BUTTON, IsoViewport } from "@/components/world/iso-viewport";
 import type { ProjectSummary } from "@/lib/projects/types";
 import { projectPath } from "@/lib/routes";
@@ -112,7 +113,7 @@ export function SystemMap({ projects, positions = {}, activity, children }: { pr
             <>
               <Orbits w={w} h={h} radii={[]} />
               {planets.map((p) => (
-                <Planet key={p.project.id} planet={p} mover={mover} activity={activityOf.get(p.project.id) ?? null} />
+                <Planet key={p.project.id} planet={p} mover={mover} activity={activityOf.get(p.project.id) ?? null} mock={activity !== undefined} />
               ))}
             </>
           }
@@ -147,7 +148,7 @@ export function Orbits({ w, h, radii, star = true }: { w: number; h: number; rad
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-const Planet = memo(function Planet({ planet, mover, activity }: { planet: Placed; mover: Mover; activity: CityActivity }) {
+const Planet = memo(function Planet({ planet, mover, activity, mock }: { planet: Placed; mover: Mover; activity: CityActivity; mock: boolean }) {
   const { project, x, y, level, order } = planet;
   const dormant = planet.dormant && !activity;
   const r = planetRadius(level);
@@ -242,7 +243,7 @@ const Planet = memo(function Planet({ planet, mover, activity }: { planet: Place
           {activity && <StatusBadge activity={activity} className="mt-1" />}
         </span>
       </Link>
-      <ProjectDetailsLink project={project} />
+      {mock ? <ProjectDetailsLink project={project} /> : <ProjectMenu project={project} className="mt-1" />}
     </div>
   );
 });

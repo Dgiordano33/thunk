@@ -31,6 +31,7 @@ const fake = (id: string, name: string, workspaceCount: number, sessionCount: nu
   slug: name,
   repos: [{ id: `${id}-repo`, projectId: id, name, path: `/Users/dan/code/${name}`, kind: "repo", remote: null, defaultBranch: "main", createdAt: ago(createdDays) }],
   repoFolders: [],
+  archived: false,
   createdAt: ago(createdDays),
   updatedAt: ago(createdDays),
   workspaceCount,

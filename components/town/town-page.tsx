@@ -147,7 +147,7 @@ export async function TownPage({ params, searchParams }: PageProps<"/[project]">
     listEnabledRoutines({ projectId: id }).catch(() => []),
   ]);
   const tasks = taskCounts[id];
-  const mobile = mobileSessionHref ? <MobileSessionRedirect href={mobileSessionHref} /> : panel ?? <ProjectHome project={project} workspaces={townWorkspaces} closeHref={closeHref} counts={{ library: noteCount, tasks: tasks ? tasks.project + Object.values(tasks.byWorkspace).reduce((a, b) => a + b, 0) : 0, workshop: routines?.length, vault: vaultItems.length }} />;
+  const mobile = mobileSessionHref ? <MobileSessionRedirect href={mobileSessionHref} /> : panel ?? <ProjectHome project={project} workspaces={active} closeHref={closeHref} counts={{ library: noteCount, tasks: tasks ? tasks.project + Object.values(tasks.byWorkspace).reduce((a, b) => a + b, 0) : 0, workshop: routines?.length, vault: vaultItems.length }} />;
 
   if (look === "space") {
     const activeMapSessions = mapSessions.filter((s) => activeIds.has(s.workspaceId));
@@ -175,7 +175,7 @@ export async function TownPage({ params, searchParams }: PageProps<"/[project]">
       const latest = rows.find(s => s.workspaceId === ws.id && s.origin?.kind !== "board");
       const href = latest ? sessionPath(project, row, latest.id)
         : Number(row.sessionCount) === 0 ? newChatPath(project, row) : workspacePath(project, row);
-      return [{ id, href, label: ws.label, branch: ws.branch, hasGit: ws.hasGit, sessionCount: ws.sessionCount, overflow, x, y }];
+      return [{ id, href, workspace: { projectSlug: project.slug, row }, label: ws.label, branch: ws.branch, hasGit: ws.hasGit, sessionCount: ws.sessionCount, overflow, x, y }];
     });
     const sections: PlanetSection[] = [
       { key: "notes", label: "Notes", href: projectSectionPath(closeHref, "library"), count: noteCount, selected: selected.building === "library" },

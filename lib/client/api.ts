@@ -99,6 +99,7 @@ export const api = {
     post<{ path: string | null }>("/api/fs/pick-folder", body),
   listDirs: (path: string) => call<DirListing>(`/api/fs/list?path=${encodeURIComponent(path)}`),
   renameProject: (id: string, name: string) => call(`/api/projects/${id}`, { method: "PATCH", json: { name } }),
+  setProjectArchived: (id: string, archived: boolean) => call(`/api/projects/${id}`, { method: "PATCH", json: { archived } }),
   deleteProject: (id: string) => call(`/api/projects/${id}`, { method: "DELETE" }),
   // The repos of a project
   listProjectRepos: (id: string) => call<{ repos: ProjectRepo[] }>(`/api/projects/${id}/repos`),
