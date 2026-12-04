@@ -5,6 +5,7 @@ import { IntentLink as Link } from "@/components/navigation/intent-link";
 import { NewWorkspaceButton } from "@/components/project/new-workspace-button";
 import { StatusBadge } from "@/components/space/status";
 import { Button } from "@/components/ui/button";
+import { WorkspaceMenu } from "@/components/workspace/workspace-menu";
 import { relativeTime, workspaceLabel } from "@/components/session/labels";
 import type { SessionMeta } from "@/lib/agent/types";
 import type { Project, WorkspaceSummary } from "@/lib/projects/types";
@@ -33,7 +34,8 @@ export function VanillaProject({ project, workspaces, sessions, panel, children 
           const activity = workspaceActivity(live, w.id);
           return <li key={w.id} className="flex items-center gap-3 pr-4 hover:bg-muted/40">
             <Link href={workspacePath(project, w)} className="flex min-w-0 flex-1 items-center gap-3 p-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"><GitBranchIcon className="size-4 shrink-0 text-muted-foreground" /><div className="min-w-0"><span className="block truncate text-sm font-medium">{workspaceLabel(w)}</span><span className="mt-0.5 block truncate text-xs text-muted-foreground">{w.branch ?? "Project files"} · {w.sessionCount} {Number(w.sessionCount) === 1 ? "session" : "sessions"}</span></div></Link>
-            {activity && <StatusBadge activity={activity} />}<Button asChild variant="ghost" size="sm"><Link href={`${base}?ws=${w.id}`} aria-label={`${workspaceLabel(w)} details`}>Details</Link></Button>
+            {activity && <StatusBadge activity={activity} />}
+            <WorkspaceMenu project={project} workspace={w} label={workspaceLabel(w)} detailsHref={`${base}?ws=${w.id}`} />
           </li>;
         })}</ul>}
         {workspaces.length === 0 && <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">Start a chat to create a workspace, or add one for a separate effort.</p>}

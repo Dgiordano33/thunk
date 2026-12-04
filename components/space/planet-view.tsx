@@ -19,6 +19,8 @@ import { SpaceCanvas } from "./scene/space-canvas";
 import { Sphere } from "./sphere";
 import { StatusBadge, type Tone } from "./status";
 import { Orbits } from "./system-map";
+import { WorkspaceMenu } from "@/components/workspace/workspace-menu";
+import type { Workspace } from "@/lib/projects/types";
 
 export type PlanetMoon = {
   id: string;
@@ -26,6 +28,7 @@ export type PlanetMoon = {
   href?: string;
   label: string;
   canvasId?: string;
+  workspace?: { projectSlug: string; row: Workspace };
   branch: string | null;
   hasGit?: boolean;
   sessionCount: number;
@@ -276,7 +279,13 @@ const Moon = memo(function Moon({ moon, order, href, menuHref, selected, tone, c
           {tone && tone !== "running" && <StatusBadge tone={tone} />}
         </span>
       </Link>
-      {!moon.canvasId && <Link
+      {moon.workspace ? <WorkspaceMenu
+        project={{ slug: moon.workspace.projectSlug }}
+        workspace={moon.workspace.row}
+        label={moon.label}
+        detailsHref={menuHref}
+        className={cn("mt-0.5 opacity-0 transition-opacity group-hover/moon:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100", selected && "opacity-100")}
+      /> : !moon.canvasId && <Link
         href={menuHref}
         scroll={false}
         draggable={false}

@@ -158,6 +158,10 @@ Keyboard: `⌘⌥M` comment on selection, `⌘↵` send revisions (in a document
 
 ## Workspace lifecycle
 
+Open a workspace’s **…** menu and choose **Archive workspace**. Archiving closes its live sessions and terminals and keeps its worktree and history. To bring it back, open the project overview’s **Archived** tab and choose **Unarchive workspace**.
+
+On **Projects**, open a project’s **…** menu and choose **Archive project** to hide it from the active project list, map, and sidebar. Its workspaces, sessions, and routines stay in place and keep running. Open **Archived projects** on the Projects page to visit or restore it.
+
 The workspace footer has a persistent PTY terminal, Setup / Run output, dev-server controls, a preview, and Git actions. Terminal processes survive navigating between sessions; archive closes terminals and agents. Run becomes a preview link once the assigned port accepts connections. The embedded preview also has an external-browser link for apps that disallow framing.
 
 Commit a `thunk.json` in the **registered project root** (legacy `conductor.json` with string scripts is also accepted):

@@ -8,10 +8,10 @@ import { listAllWorkspaces } from "@/lib/db/repo/workspaces";
 import { listCanvases } from "@/lib/board/service";
 import type { CanvasSession } from "@/lib/board/types";
 
-/** Every project with its active workspaces, for the sidebar, ⌘K search and settings. Includes persisted worker ownership. */
-export const loadSidebarProjects = cache(async (): Promise<SidebarProject[]> => {
+/** Active projects and workspaces for navigation, with persisted worker ownership. */
+export const loadSidebarProjects = cache(async (includeArchived = false): Promise<SidebarProject[]> => {
   const [projects, workspaces, workers] = await Promise.all([
-    listProjects().catch(() => []),
+    listProjects({ archived: includeArchived ? undefined : false }).catch(() => []),
     listAllWorkspaces().catch(() => []),
     workerWorkspaceIds().catch(() => new Set<string>()),
   ]);

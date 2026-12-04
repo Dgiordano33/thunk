@@ -3,8 +3,9 @@ import { useOnboarding } from "@/components/onboarding/provider";
 
 import { useState } from "react";
 import { HarvestDialog, type HarvestAction } from "./harvest-dialog";
+import { IntentLink as Link } from "@/components/navigation/intent-link";
 import type { HarvestData } from "@/lib/projects/harvest";
-import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, GitMergeIcon, NotebookPenIcon, SaveIcon, Trash2Icon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, EllipsisIcon, GitMergeIcon, InfoIcon, NotebookPenIcon, SaveIcon, Trash2Icon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,7 +23,7 @@ import { toast } from "sonner";
 import { confirm } from "@/components/confirm";
 
 /** New note / save to project / archive / delete for a workspace. */
-export function WorkspaceMenu({ project, workspace, label, className }: { project: { slug: string }; workspace: Workspace; label: string; className?: string }) {
+export function WorkspaceMenu({ project, workspace, label, className, detailsHref }: { project: { slug: string }; workspace: Workspace; label: string; className?: string; detailsHref?: string }) {
   const router = useRouter();
   const onboarding = useOnboarding();
   const [harvest, setHarvest] = useState<{ data: HarvestData; action: HarvestAction } | null>(null);
@@ -45,8 +46,11 @@ export function WorkspaceMenu({ project, workspace, label, className }: { projec
         if (!data.empty) { setHarvest({ data, action: "archive" }); return; }
       }
       await api.updateWorkspace(workspace.id, { status: archived ? "active" : "archived" });
-      if (!archived) router.push(`${projectPath(project)}?harvest=${workspace.id}`);
-      else done();
+      toast.success(archived ? "Workspace unarchived" : "Workspace archived");
+      if (!archived) {
+        router.push(`${projectPath(project)}?harvest=${workspace.id}`);
+        router.refresh();
+      } else done();
     } catch (err) {
       toast.error((err as Error).message);
     }
@@ -93,6 +97,9 @@ export function WorkspaceMenu({ project, workspace, label, className }: { projec
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-52">
+        {detailsHref && <DropdownMenuItem asChild>
+          <Link href={detailsHref} scroll={false}><InfoIcon />Workspace details</Link>
+        </DropdownMenuItem>}
         {!isMain && <DropdownMenuItem onSelect={async () => {
           try {
             await api.updateWorkspace(workspace.id, { visibility: workspace.visibility === "project" ? "workspace" : "project" });
@@ -108,7 +115,7 @@ export function WorkspaceMenu({ project, workspace, label, className }: { projec
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={toggleArchive}>
           {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-          {archived ? "Unarchive" : "Archive"}
+          {archived ? "Unarchive workspace" : "Archive workspace"}
         </DropdownMenuItem>
         {!isMain && (
           <>

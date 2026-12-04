@@ -12,6 +12,7 @@ export type Project = {
   /** Every repo and folder the project spans, in the order they were added. May be empty. */
   repos: ProjectRepo[];
   repoFolders: RepoFolder[];
+  archived: boolean;
   createdAt: string;
   updatedAt: string;
 };

@@ -28,6 +28,28 @@ const { migrate, loadMigrations } = require("../lib/db/migrate.ts");
 const { testDb } = require("./helpers/test-db.cjs");
 const MIGRATIONS = loadMigrations(path.join(__dirname, "../db/migrations"));
 
+test("project archive status filters navigation without changing workspace status or project links", async () => {
+  const projects = require("../lib/db/repo/projects.ts");
+  const workspaces = require("../lib/db/repo/workspaces.ts");
+  current = await testDb();
+  try {
+    const project = await projects.insertProject({ name: "Archive test", dataKey: "archive-test", slug: "archive-test" });
+    const workspace = await workspaces.insertWorkspace({ projectId: project.id, name: "Work", slug: "work", cwd: "/work", branch: null });
+    assert.equal(project.archived, false);
+    await projects.updateProject(project.id, { archived: true });
+    assert.deepEqual(await projects.listProjects({ archived: false }), []);
+    assert.deepEqual((await projects.listProjects({ archived: true })).map(p => p.id), [project.id]);
+    assert.equal((await projects.getProjectBySlug(project.slug)).archived, true);
+    assert.equal((await workspaces.getWorkspace(workspace.id)).status, "active");
+    await projects.updateProject(project.id, { archived: false });
+    assert.deepEqual((await projects.listProjects({ archived: false })).map(p => p.id), [project.id]);
+    assert.deepEqual(await projects.listProjects({ archived: true }), []);
+  } finally {
+    await current.close();
+    current = null;
+  }
+});
+
 async function rawDb({ supabaseRoles = false } = {}) {
   const { PGlite } = await import("@electric-sql/pglite");
   const pg = new PGlite();
