@@ -43,7 +43,12 @@ export function watchWorker(live: LiveSession, maxMinutes: number, hooks: {
         break;
       case "result":
         costUsd += e.costUsd || 0;
-        if (live.pending.size === 0 && (!hooks.waitForQueue || !live.queuedMessages.length)) finish(e.isError ? "failed" : "succeeded", e.isError ? lastError ?? `Agent stopped: ${e.subtype}` : null);
+        // An interrupted turn stopped early: never count it as success (Codex and OpenCode report it with isError false).
+        if (live.pending.size === 0 && (!hooks.waitForQueue || !live.queuedMessages.length)) {
+          if (e.isError) finish("failed", lastError ?? `Agent stopped: ${e.subtype}`);
+          else if (e.subtype === "interrupted") finish("cancelled", cancelled() ?? "The turn was interrupted before it finished");
+          else finish("succeeded", null);
+        }
         break;
       case "status":
         if (e.state === "awaiting") {

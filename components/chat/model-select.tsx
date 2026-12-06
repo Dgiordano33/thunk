@@ -9,7 +9,7 @@ import {
   PromptInputSelectValue,
 } from "@/components/ai-elements/prompt-input";
 import { SelectGroup, SelectLabel, SelectSeparator } from "@/components/ui/select";
-import { PROVIDER_LABELS, providerOf, type AgentProvider, type ModelOption } from "@/lib/agent/types";
+import { AGENT_PROVIDERS, PROVIDER_LABELS, providerOf, type AgentProvider, type ModelOption } from "@/lib/agent/types";
 
 /** Model picker grouped by provider (Claude, Codex). Keeps an unknown current value selectable. */
 export function ModelSelect({
@@ -30,7 +30,7 @@ export function ModelSelect({
       : models;
   // Until status loads, treat every agent as available so nothing flickers.
   const notReady = (provider: AgentProvider) => !!status && status[provider].state !== "ready";
-  const groups = (["claude", "codex"] as AgentProvider[])
+  const groups = AGENT_PROVIDERS
     .map((provider) => ({ provider, models: all.filter((m) => m.provider === provider) }))
     .filter((g) => g.models.length || notReady(g.provider));
 

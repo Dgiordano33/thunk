@@ -192,7 +192,7 @@ if (!app.requestSingleInstanceLock()) {
     app.setAppLogsPath();
     mkdirSync(app.getPath("logs"), { recursive: true });
     const config = path.join(userData, ".env");
-    if (!existsSync(config)) writeFileSync(config, "# Optional: ANTHROPIC_API_KEY, DATABASE_URL, CODEX_BIN, THUNK_DATA_DIR, THUNK_PORT, THUNK_TRUSTED_HOSTS, THUNK_TRUSTED_USER, THUNK_REMOTE_URL, THUNK_UPDATE_REPO, THUNK_UPDATE_BRANCH\n", { mode: 0o600, flag: "wx" });
+    if (!existsSync(config)) writeFileSync(config, "# Optional: ANTHROPIC_API_KEY, DATABASE_URL, CODEX_BIN, DEEPSEEK_API_KEY, OPENROUTER_API_KEY, OPENCODE_BIN, THUNK_DATA_DIR, THUNK_PORT, THUNK_TRUSTED_HOSTS, THUNK_TRUSTED_USER, THUNK_REMOTE_URL, THUNK_UPDATE_REPO, THUNK_UPDATE_BRANCH\n", { mode: 0o600, flag: "wx" });
     const remote = configuredRemote(config);
     const root = app.isPackaged ? path.join(process.resourcesPath, "backend") : path.resolve(__dirname, "../build/desktop");
     const configValues = parseEnv(readFileSync(config, "utf8"));

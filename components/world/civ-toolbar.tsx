@@ -15,6 +15,7 @@ import { useNotifications } from "@/lib/store/notifications-store";
 import { useUi } from "@/lib/store/ui-store";
 import { isProjectPath, PROJECTS_PATH } from "@/lib/routes";
 import { cn } from "@/lib/utils";
+import { AGENT_PROVIDERS, PROVIDER_LABELS } from "@/lib/agent/types";
 import { CivPanel } from "./civ-panel";
 import { type PixelIconName } from "./pixel-icon";
 
@@ -34,8 +35,8 @@ function Mark({ className }: { className?: string }) {
 /** The menu's Settings row, with which agents can run sessions. Points at Agents when none can. Mounted only while the menu is open. */
 function SettingsSlot({ render }: { render: (slot: { href: string; label: string; icon: PixelIconName; lucide: LucideIcon; detail: string }) => React.ReactNode }) {
   const agents = useAgentStatus();
-  const ready = agents ? (["claude", "codex"] as const).filter((name) => agents[name].state === "ready") : [];
-  const detail = !agents ? "" : ready.length === 2 ? "Agents ready" : ready.length === 1 ? `${ready[0] === "claude" ? "Claude" : "Codex"} ready` : "Set up an agent";
+  const ready = agents ? AGENT_PROVIDERS.filter((name) => agents[name].state === "ready") : [];
+  const detail = !agents ? "" : ready.length > 1 ? "Agents ready" : ready.length === 1 ? `${PROVIDER_LABELS[ready[0]]} ready` : "Set up an agent";
   return render({ href: agents && !ready.length ? settingsPath("agents") : SETTINGS_PATH, label: "Settings", icon: "gear", lucide: SettingsIcon, detail });
 }
 
