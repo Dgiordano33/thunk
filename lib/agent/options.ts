@@ -94,7 +94,7 @@ export function hierarchyPrompt(
     "",
     "Two memory scopes, both plain markdown files you may read and edit with your file tools:",
     `- Project memory: \`${pmFile}\`. Facts that hold for the whole repo/folder across every workspace: architecture, conventions, gotchas, decisions. Keep it short and durable; edit in place rather than appending logs.${provider === "claude" ? " This is also your auto-memory directory, so what you save on your own lands here." : ""}`,
-    `- Workspace task log: \`${wmDir}\`${provider === "codex" ? " (keep it in MEMORY.md there)" : ""}. Shared by every session in this workspace: what the task is, what has been done, what's next, open questions. Read MEMORY.md here at the start of a task and update it as you go.`,
+    `- Workspace task log: \`${wmDir}\`${provider !== "claude" ? " (keep it in MEMORY.md there)" : ""}. Shared by every session in this workspace: what the task is, what has been done, what's next, open questions. Read MEMORY.md here at the start of a task and update it as you go.`,
     "",
     "When you learn something durable about the project, put it in project memory. When you make progress or decisions on this workspace's task, put it in workspace memory.",
   ];
@@ -107,13 +107,13 @@ export function hierarchyPrompt(
   }
   const memory = projectMemory.trim();
   if (memory && kept("memory", "project")) {
-    if (provider === "codex") lines.push("", "## Project memory (current contents)", memory);
+    if (provider !== "claude") lines.push("", "## Project memory (current contents)", memory);
     else {
       // Auto-memory already loads the head; send only what it leaves out.
       const tail = autoMemoryTail(memory);
       if (tail) lines.push("", "## Project memory (continued past what auto-memory loads)", tail);
     }
-    items.push({ kind: "memory", refId: "project", title: "Project memory", path: pmFile, mode: "full", chars: memory.length, reason: provider === "codex" ? null : REASONS.autoMemory, source: projectMemory });
+    items.push({ kind: "memory", refId: "project", title: "Project memory", path: pmFile, mode: "full", chars: memory.length, reason: provider !== "claude" ? null : REASONS.autoMemory, source: projectMemory });
   }
   if (notes) {
     const part = notesPrompt(notes, { exclude });

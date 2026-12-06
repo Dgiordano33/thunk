@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import type { AgentStatuses } from "@/lib/agent/readiness";
+import { AGENT_PROVIDERS, PROVIDER_LABELS } from "@/lib/agent/types";
 let status: AgentStatuses | null = null;
 let error = "";
 let pending: Promise<void> | null = null;
@@ -34,8 +35,8 @@ export function AgentStatus({ onlyUnavailable = false }: { onlyUnavailable?: boo
   return <div className="space-y-3 rounded-lg border bg-background p-3 text-sm" aria-label="Agent status">
     {!data && !message && <p role="status">Checking agents…</p>}
     {message && <p role="alert">{message}</p>}
-    {data && (["claude", "codex"] as const).map((name) => <div key={name} className="space-y-1">
-      <p><strong>{name === "claude" ? "Claude" : "Codex"}</strong> · {data[name].message}</p>
+    {data && AGENT_PROVIDERS.map((name) => <div key={name} className="space-y-1">
+      <p><strong>{PROVIDER_LABELS[name]}</strong> · {data[name].message}</p>
       {data[name].command && <div className="flex flex-wrap items-center gap-2"><code className="break-all text-xs">{data[name].command}</code><Button type="button" size="xs" variant="outline" aria-label={`Copy ${name} command`} onClick={() => navigator.clipboard.writeText(data[name].command!).then(() => toast.success("Copied command"), () => toast.error("Could not copy command"))}>Copy</Button></div>}
     </div>)}
     <div className="flex flex-wrap items-center gap-3">

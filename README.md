@@ -224,6 +224,8 @@ Reports appear in the inbox and are pushed to the originating chief in 20-second
 
 Report outboxes live in Postgres (`worker_reports`, one row per finished turn with when it reached the chief); older `config/worker-reports/<session>.json` files are imported on startup and renamed to `.json.imported`. In memory-only mode they last until the server stops. On restart, live sessions regain watchers, persisted results are reported, and interrupted workers are marked blocked for inspection and continuation. Memory-only sessions and tasks still disappear on restart. Delivery is retryable; a crash between dispatching a message and persisting its receipt can repeat a report.
 
+**Open models.** Workers (and any session) can run on open models such as DeepSeek or anything on OpenRouter through OpenCode: add a provider key in **Settings → Agents → Open models**, then pick a `provider/model` id such as `deepseek/deepseek-flash` in the model menu, `delegate` or `race`. Costs are reported in dollars like Claude's. OpenCode has no OS sandbox, so its permission rules are the only barrier; see [Open models](docs/opencode.md).
+
 Claude chiefs disallow Edit, Write and NotebookEdit, and deny common shell-write commands in permission checks. This is not an OS security boundary; shell patterns are incomplete and permission bypass can weaken them. Codex chiefs follow the coordination rule through their prompt. Workers time out after 60 minutes and keep their worktree.
 
 #### What the chief can make

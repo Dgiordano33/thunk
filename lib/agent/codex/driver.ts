@@ -1,17 +1,11 @@
-import { chiefTools } from "@/lib/workers/tools";
-import { canvasPrompt, canvasTools, hasCanvasTools } from "@/lib/board/tools";
-import { routeReportTool, topChiefTools } from "@/lib/home/tools";
+import { boardPrompt, canvasPrompt, hasCanvasTools } from "@/lib/board/tools";
 import { readOnlyDenial, readOnlySession, teamPrompt } from "@/lib/workers/prompt";
-import { notificationTools } from "@/lib/notifications/tools";
-import { memoryTools } from "@/lib/memory/tools";
 import type { PromptImage } from "@/lib/prompts/schema";
 import "server-only";
 import type { PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { tasksTools } from "@/lib/tasks/tools";
 import { vaultDirOf } from "@/lib/vault/dir";
 import { listItems } from "@/lib/vault/store";
-import { vaultTools } from "@/lib/vault/tools";
 import { tasksForWorkspace } from "@/lib/tasks/service";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -21,7 +15,8 @@ import { readMemory } from "@/lib/projects/memory";
 import { projectInstructionsFile, projectMemoryDir, projectMemoryFile, workspaceMemoryDir, workspaceMemoryFile } from "@/lib/projects/paths";
 import { routineSystemPrompt } from "@/lib/routines/prompt";
 import { appendText, ensureTurn, finishTurn, stringifyToolResult } from "../event-bridge";
-import { DOCUMENT_PROMPT, hierarchyPrompt, sessionContextDirs, sessionTasks, vaultReadRecorder } from "../options";
+import { DOCUMENT_PROMPT, hierarchyPrompt, sessionContextDirs, sessionTasks } from "../options";
+import { sessionTools } from "../session-tools";
 import { recordContextItems, recordToolUse, watchContextReads } from "@/lib/context/record";
 import { removedContextKeys } from "@/lib/db/repo/context-items";
 import { otherRepoDirectories } from "@/lib/projects/repos-prompt";
@@ -187,7 +182,7 @@ export async function createCodexDriver(live: LiveSession, { resume }: { resume?
   ]);
   watchContextReads(live.id, sessionContextDirs(live, notes, vaultDirOf(project).dir));
   const developerInstructions = [
-    DOCUMENT_PROMPT,
+    live.meta.origin?.kind === "board" ? boardPrompt : DOCUMENT_PROMPT,
     prompt.text,
     ...(withWorkspaceMemory ? ["## Workspace memory (current contents)", workspaceMemory.trim()] : []),
     ...(hasCanvasTools(live) ? [canvasPrompt] : []),
@@ -195,7 +190,7 @@ export async function createCodexDriver(live: LiveSession, { resume }: { resume?
     ...(live.meta.origin?.kind === "routine" ? [routineSystemPrompt(live.meta.origin)] : []),
   ].join("\n\n");
 
-  const taskTools = [...canvasTools(live), ...chiefTools(live), ...routeReportTool(live), ...topChiefTools(live), ...notificationTools({ projectId: project.id, workspaceId: workspace.id, sessionId: live.id }, live), ...memoryTools({ projectId: project.id, workspaceId: workspace.id, sessionId: live.id, origin: live.meta.origin }), ...tasksTools({ projectId: project.id, workspaceId: workspace.id, sessionId: live.id, routine: live.meta.origin?.kind === "routine", projectScope: workspace.visibility === "project" || workspace.slug === "main" }), ...vaultTools({ projectId: project.id, onRead: vaultReadRecorder(live.id) })];
+  const taskTools = sessionTools(live);
   let closed = false;
   let threadId: string | null = null;
   let activeTurnId: string | null = null;

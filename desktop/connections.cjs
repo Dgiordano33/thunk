@@ -6,6 +6,16 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const exec = promisify(execFile);
 const { gitVersion } = require('./prerequisites.cjs');
+const os = require('node:os');
+
+/** Open-model keys live in the server's integrations file or the environment; they are added in Settings → Agents, not here. */
+const OPEN_MODEL_KEYS = { deepseek: ['DeepSeek', 'DEEPSEEK_API_KEY'], openrouter: ['OpenRouter', 'OPENROUTER_API_KEY'] };
+function openModelsStatus(env, file = path.join(env.THUNK_DATA_DIR || path.join(os.homedir(), '.thunk'), 'config', 'integrations.json')) {
+  let saved = {};
+  try { saved = JSON.parse(readFileSync(file, 'utf8')).openModels?.keys ?? {}; } catch { /* no file or unreadable: nothing saved */ }
+  const names = Object.entries(OPEN_MODEL_KEYS).filter(([id, [, variable]]) => env[variable]?.trim() || (typeof saved[id] === 'string' && saved[id].trim())).map(([, [name]]) => name);
+  return names.length ? `Key added · ${names.join(', ')}` : 'Not connected · add a key in Settings → Agents';
+}
 
 function readKey(file, storage = safeStorage) {
   if (!existsSync(file)) return undefined;
@@ -26,6 +36,7 @@ function connections({ app, env, configKey }) {
     const result = { claude: existsSync(file) ? 'Key saved · restart after changes' : configKey ? 'Configured outside Connections' : 'Not connected' };
     const git = await gitVersion(env);
     result.git = git ? `Installed · ${git}` : 'Not installed';
+    result.openModels = openModelsStatus(env);
     await Promise.all(['codex', 'github'].map(async provider => {
       try { await run(provider, provider === 'codex' ? ['login', 'status'] : ['auth', 'status', '--hostname', 'github.com']); result[provider] = 'Connected'; }
       catch (error) { result[provider] = error.code === 'ENOENT' ? 'Not installed · rebuild with bundled tools' : 'Not connected'; }
@@ -74,4 +85,4 @@ function connections({ app, env, configKey }) {
     await win.loadURL(page);
   };
 }
-module.exports = { connections, readKey, saveKey };
+module.exports = { connections, readKey, saveKey, openModelsStatus };

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, readFileSync, rmSync, writeFileSync, statSync } = require('node:fs');
 const path = require('node:path');
 const { tmpdir } = require('node:os');
-const { readKey, saveKey } = require('./connections.cjs');
+const { readKey, saveKey, openModelsStatus } = require('./connections.cjs');
 const { releaseUrl } = require('./releases.cjs');
 function fixture(t) { const dir = mkdtempSync(path.join(tmpdir(), 'thunk-connections-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return path.join(dir, 'key'); }
 test('credential storage uses encryption, private permissions and replacement', t => {
@@ -48,4 +48,15 @@ test('Connections IPC refuses other windows and unexpected actions', async t => 
   await assert.rejects(handler(event, 'execute', 'anything'), /Unknown action/);
   await assert.rejects(handler(event, 'save-key', 'not-a-key'), /Enter an Anthropic API key/);
   await assert.rejects(handler({ ...event, senderFrame: { url: event.senderFrame.url } }, 'status'), /Not allowed/);
+});
+
+test('open-model status reads keys from the environment or the integrations file, never the values', t => {
+  const file = fixture(t);
+  assert.match(openModelsStatus({}, file), /^Not connected/);
+  writeFileSync(file, 'not json');
+  assert.match(openModelsStatus({}, file), /^Not connected/);
+  assert.equal(openModelsStatus({ DEEPSEEK_API_KEY: 'sk-x' }, file), 'Key added · DeepSeek');
+  writeFileSync(file, JSON.stringify({ openModels: { keys: { openrouter: 'sk-or-x', deepseek: '  ' } } }));
+  assert.equal(openModelsStatus({}, file), 'Key added · OpenRouter');
+  assert.equal(openModelsStatus({ DEEPSEEK_API_KEY: 'sk-x' }, file), 'Key added · DeepSeek, OpenRouter');
 });

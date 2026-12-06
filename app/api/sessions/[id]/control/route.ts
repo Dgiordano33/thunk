@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { closeSession, setState } from "@/lib/agent";
 import { handle, HttpError, parseBody, requireLive } from "@/lib/api/http";
-import { PERMISSION_MODES, permissionModesFor, providerOf } from "@/lib/agent/types";
+import { PERMISSION_MODES, PROVIDER_LABELS, permissionModesFor, providerOf } from "@/lib/agent/types";
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("interrupt") }),
@@ -22,9 +22,9 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/sessions
       closeSession(id);
       break;
     case "setModel":
-      // Claude and Codex transcripts aren't interchangeable; the client opens a new chat instead.
+      // Claude, Codex and OpenCode transcripts aren't interchangeable; the client opens a new chat instead.
       if (providerOf(body.value) !== providerOf(live.meta.model))
-        throw new HttpError(400, "Switching between Claude and Codex needs a new chat");
+        throw new HttpError(400, `Switching from ${PROVIDER_LABELS[providerOf(live.meta.model)]} to ${PROVIDER_LABELS[providerOf(body.value)]} needs a new chat`);
       await live.driver.setModel(body.value);
       live.meta.model = body.value;
       setState(live, live.meta.status);
