@@ -18,8 +18,9 @@ const nextConfig: NextConfig = {
   // PGlite loads its Postgres WebAssembly and data files from its own package directory.
   serverExternalPackages: ["@anthropic-ai/claude-agent-sdk", "node-pty", "@electric-sql/pglite", "pg"],
   // lib/db/server.ts reads the migrations at startup; lib/agent/opencode/server.ts spawns the OpenCode binary
-  // from its platform package, which nothing imports.
-  outputFileTracingIncludes: { "/*": ["./db/migrations/*.sql", "./node_modules/@opencode/cli-*/**"] },
+  // from its platform package, which nothing imports. Not on Vercel: the binaries (~225 MB each) exceed its
+  // function size limit, and a long-lived `opencode serve` can't run in a function anyway.
+  outputFileTracingIncludes: { "/*": ["./db/migrations/*.sql", ...(process.env.VERCEL ? [] : ["./node_modules/@opencode/cli-*/**"])] },
   // The proxy buffers API bodies; Vault uploads send one file (up to 25MB) per request.
   experimental: { proxyClientMaxBodySize: "30mb" },
 };
