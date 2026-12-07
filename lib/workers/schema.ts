@@ -3,7 +3,7 @@ import { CriteriaSchema, TaskInputSchema } from "@/lib/tasks/schema";
 
 const Criteria = CriteriaSchema.optional().describe("Optional acceptance criteria: what done means, each { text, kind } with kind test, interaction, visual, source or other. Only for substantial work.");
 
-const Model = z.string().min(1).max(200).describe("Model id: a Claude model (claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5), a Codex model, or an open model as provider/model, e.g. deepseek/deepseek-flash or deepseek/deepseek-v4-pro, when the person has added that provider's key. Omit for the default.");
+const Model = z.string().min(1).max(200).describe("Model id, chosen by tier (see Model routing): e.g. deepseek/deepseek-v4-pro, claude-sonnet-5-5, claude-haiku-5-5, claude-opus-5-5, gpt-6.2-sol, claude-fable-5-1, gpt-6.2-astra. Open models need the person's provider key. Omit for the default.");
 const SourceDocument = z.uuid().optional().describe("The document (one of your responses) this work implements, usually the plan you wrote. Omit to use your latest response. A revision of it later reaches the task.");
 export const WORKER_MODES = ["worktree", "scout"] as const;
 export type WorkerMode = (typeof WORKER_MODES)[number];
