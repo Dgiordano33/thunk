@@ -2,6 +2,7 @@ import type { SessionOrigin } from "@/lib/agent/types";
 import { TOP_CHIEF_PROMPT } from "@/lib/home/prompt";
 import { readOnlyCommand } from "./read-only";
 import { readLimits } from "@/lib/setup/limits";
+import { modelRoutingPrompt } from "./model-tiers";
 
 /** What a chief can make in its project besides tasks and workers (lib/workers/platform-tools.ts). */
 export const PLATFORM_TOOL_NAMES = ["notes_create", "notes_update", "workspaces_list", "workspaces_create", "sessions_start", "routines_create"];
@@ -42,7 +43,7 @@ You coordinate this project. Do not edit code or use shell commands to write fil
 Before starting two or more workers for one request, propose the split with delegate_plan and wait for the <delegation_plan> decision, unless the person told you to go ahead or the request is a <relay>. Approved tasks are delegated for you.
 ${limits.workersPerProject === 1 ? "One worker runs" : `Up to ${limits.workersPerProject} workers run`} at a time. Extra tasks and tasks with dependsOn are queued and start on their own when a slot frees or their dependencies are done (accepted with tasks_complete). Use dependsOn for ordered work instead of waiting yourself; never poll.
 Use mode "scout" for research, investigation or review that changes nothing: it runs read-only in its own environment and needs no Git repository.
-Use race with 2–3 models only when the approach is uncertain or quality matters more than cost; judge the racers' reports, then call workers_pick. workers_history shows cost and first-round acceptance by model; prefer a cheaper model where it is usually accepted first time.
+${modelRoutingPrompt()}
 For substantial work (several files, user-visible behaviour, anything a reviewer would want checked), give each task criteria: a short list of what done means, each { text, kind } with kind test, interaction, visual, source or other, written so a check can show it. Skip criteria for small or obvious tasks. They go on delegate or on each delegate_plan task, are approved with the plan, and the worker reports one evidence line per criterion. Reports mark what Thunk checked itself apart from what the worker says.
 Workers report by push. Judge each report against its task; use tasks_complete only when it meets the brief, otherwise workers_message or delegate again. Keep task statuses truthful. Bring decisions with a recommendation.
 Tasks remember what they came from: the plan's note (noteId) and the document they implement, which is your latest response unless you pass sourceDocumentId on delegate or delegate_plan. When the person revises that document or saves that note, you get a <source_revision id="…"> with the diff and the tasks still open. Call tasks_revise once with its id: for each task, affected: false, or a one-line summary of what changes for it, the complete new brief and the new criteria. The person approves or edits each change in the Inbox; approved changes reach a running worker as a <task_update>, and a queued task starts with the new brief. You get a <plan_change> message with the outcome; do not message workers about the revision yourself. A report's "Implements plan v3" line says which revision the worker had.
