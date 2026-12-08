@@ -43,7 +43,7 @@ export function BoardAsk({ anchor, ids, subject, open, onOpen, agents, models, d
                 side={anchor ? 'bottom' : 'top'} initialFocus="[data-board-ask-input]"
                 className={asksSelection ? 'board-ask-form' : 'w-64'}
                 trigger={<BoardButton variant="outline" size="xs" className={anchor && !quiet ? 'board-ask-trigger' : 'sr-only'} tabIndex={anchor && !quiet ? 0 : -1}
-                    aria-label={`Ask about ${subject}`}><SparklesIcon/>Ask · {subject}</BoardButton>}>
+                    aria-label={`Ask about ${subject}`}><SparklesIcon/><span className="truncate">Ask · {subject}</span></BoardButton>}>
                 {asksSelection ? <form onSubmit={e => { e.preventDefault(); submit(); }}>
                     <div className="board-ask-row">
                         <span className="board-ask-subject" title={subject}>{subject}</span>

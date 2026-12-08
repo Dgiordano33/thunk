@@ -244,7 +244,7 @@
 
 .board-ask-anchor { position: absolute; z-index: 6500; margin-top: calc(14px / var(--canvas-zoom)); }
 .board-ask-align { width: max-content; }
-.board-ask-trigger { translate: -50% 0; border-radius: 999px; background: var(--card); }
+.board-ask-trigger { translate: -50% 0; max-width: 280px; border-radius: 999px; background: var(--card); }
 .board-ask-pending { position: absolute; bottom: 68px; left: 50%; z-index: 18; width: 1px; height: 1px; }
 .board-ask-form { width: min(502px, calc(100vw - 24px)); padding: 9px; }
 .board-ask-row { display: flex; align-items: center; gap: 6px; padding: 6px; background: var(--background); border: 1px solid var(--border); border-radius: 8px; }
