@@ -30,7 +30,7 @@
     "desktop:dev": "npm run desktop:prepare && electron desktop",
     "desktop:pack": "npm run desktop:prepare && electron-builder --config desktop/builder.cjs --dir",
     "test:desktop": "node --test desktop/*.test.cjs",
-    "test:board": "node --conditions=react-server --test tests/board.test.cjs tests/board-gestures.test.cjs",
+    "test:board": "node --conditions=react-server --test tests/board.test.cjs tests/board-gestures.test.cjs tests/canvas-sharing.test.cjs",
     "desktop:release": "npm run desktop:pack && node scripts/archive-desktop.mjs"
   },
   "dependencies": {

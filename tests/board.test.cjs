@@ -708,3 +708,43 @@ test('asking another agent leaves the edit pending for the primary agent', async
   assert.match(h.sent[2].text, /Draft/);
   assert.equal((await store.readCard(d, edited.id)).baselineMarkdown, 'Draft');
 });
+
+test('shared canvas checks text leases, operation retries and field-level undo', async t => {
+    const { applyShared, sharedSnapshot } = require('../lib/board/shared-board.ts');
+    const { participants } = require('../lib/board/human-presence.ts');
+    const d = await dir(t), grant = { token: 'invite', projectId: 'p', boardId: 'main' };
+    const alice = crypto.randomUUID(), bob = crypto.randomUUID();
+    const act = (tab, command, op = crypto.randomUUID()) => applyShared(d, { ...grant, name: tab === alice ? 'Alice' : 'Bob' }, { tab, command, op });
+    const id = crypto.randomUUID();
+    await act(alice, { type: 'add', x: 1, y: 2 }, id);
+    await act(alice, { type: 'add', x: 1, y: 2 }, id);
+    assert.equal((await sharedSnapshot(d)).cards.length, 1);
+    const edit = { type: 'edit', id, rev: 1 };
+    const claims = await Promise.allSettled([act(alice, edit), act(bob, edit)]);
+    assert.deepEqual(claims.map(c => c.status), ['fulfilled', 'rejected']);
+    await assert.rejects(store.patchCard(d, id, 1, { markdown: 'agent write' }), /Alice is editing/);
+    const saved = crypto.randomUUID();
+    await act(alice, { type: 'save', id, rev: 1, text: 'first' }, saved);
+    await assert.rejects(act(bob, edit), /changed/);
+    await act(bob, { ...edit, rev: 2 });
+    participants(d)[0].seen = 0;
+    participants(d).find(p => p.tab === bob).seen = 0;
+    await assert.rejects(act(bob, { type: 'save', id, rev: 2, text: 'second' }), /expired/);
+    await act(bob, { ...edit, rev: 2 });
+    await act(bob, { type: 'save', id, rev: 2, text: 'second' });
+    await assert.rejects(act(alice, { type: 'undo', operation: saved }), /changed/);
+    assert.equal((await sharedSnapshot(d)).cards[0].markdown, 'second');
+});
+
+test('shared canvas lets the lease holder undo their own text save', async t => {
+    const { applyShared, sharedSnapshot } = require('../lib/board/shared-board.ts');
+    const d = await dir(t), grant = { token: 'invite', projectId: 'p', boardId: 'main', name: 'Alice' };
+    const tab = crypto.randomUUID(), id = crypto.randomUUID(), saved = crypto.randomUUID();
+    const act = (command, op = crypto.randomUUID()) => applyShared(d, grant, { tab, command, op });
+    await act({ type: 'add', x: 0, y: 0 }, id);
+    await act({ type: 'edit', id, rev: 1 });
+    await act({ type: 'save', id, rev: 1, text: 'first' }, saved);
+    await act({ type: 'edit', id, rev: 2 });
+    await act({ type: 'undo', operation: saved });
+    assert.equal((await sharedSnapshot(d)).cards[0].markdown, '');
+});

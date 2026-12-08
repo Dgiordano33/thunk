@@ -63,6 +63,16 @@ To check the setup from the Mac:
 curl -s -o /dev/null -w '%{http_code}\n' https://your-mac.tail1234.ts.net/api/models   # expect 200
 ```
 
+## Share one canvas
+
+Open the main or named canvas and choose **Share canvas**. Enter the teammate’s exact Tailscale login, choose **Create invite**, and copy the link. Use **Open shared canvas** to join them. Both browsers work on the same saved board. The owner’s Mac must stay awake and reachable.
+
+The teammate’s device must be able to reach the Mac’s Serve HTTPS port under your tailnet policy. Have them open the link while signed in as the invited identity to verify access. Keep your own login in `THUNK_TRUSTED_USER`.
+
+Drag the background to pan and scroll to zoom. Add an object from the toolbar, drag it to move it, or choose **Connect** and click two objects. Double-click a sticky, shape, or text object to edit it. **Save text** releases it for the other participant. If your connection drops, keep the tab open. You can copy your draft or review the latest text before reapplying it.
+
+Choose **End sharing** in the original canvas’s share dialog to close the live shared views. Saved edits stay on the canvas.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -79,7 +89,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://your-mac.tail1234.ts.net/api/mo
 
 - `Host` must be loopback or a `THUNK_TRUSTED_HOSTS` name. This blocks LAN access and DNS rebinding.
 - `Origin`, when present, must be loopback or a trusted name. This blocks cross-site requests.
-- A request on a trusted name must carry the `Tailscale-User-Login` header that Serve adds, and its value must equal `THUNK_TRUSTED_USER`. Serve replaces any copy of the header sent by the client. The header can be trusted only because Thunk listens on loopback, so do not bind Thunk to `0.0.0.0` or another interface.
+- A request on a trusted name must carry the `Tailscale-User-Login` header that Serve adds, and its value must equal `THUNK_TRUSTED_USER` for owner routes. The shared canvas page and API also accept the identity on the active grant for that canvas. Serve replaces any copy of the header sent by the client. The header can be trusted only because Thunk listens on loopback, so do not bind Thunk to `0.0.0.0` or another interface.
 
 Do not use **Tailscale Funnel** for Thunk. Funnel publishes the address to the internet. Funnel requests carry no Tailscale identity, so Thunk refuses them, but the address is still public.
 

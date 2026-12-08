@@ -72,3 +72,13 @@ export function denyReason(req: AccessRequest, config: AccessConfig): string | n
   if (user && user !== config.trustedUser) return "Tailscale user not allowed";
   return null;
 }
+
+/** Only these two entry points perform a second, grant-scoped identity check. */
+export function guestEntry(pathname: string, method: string, req: AccessRequest, config: AccessConfig) {
+  if (!config.trustedUser || !req.tailscaleUser?.trim()) return false;
+  const host = req.host && hostname(`https://${req.host}`);
+  if (!host || !config.trustedHosts.includes(host) || LOOPBACK.has(host)) return false;
+  if (req.origin && req.origin !== `https://${req.host}`) return false;
+  const match = /^\/(api\/)?shared-canvas\/[a-f0-9-]{36}$/.exec(pathname);
+  return !!match && (method === 'GET' || (!!match[1] && method === 'POST'));
+}

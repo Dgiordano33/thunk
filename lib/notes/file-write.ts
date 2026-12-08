@@ -4,7 +4,8 @@ import path from "node:path";
 
 export class NoteConflictError extends Error {}
 
-const locks = new Map<string, Promise<unknown>>();
+const g = globalThis as typeof globalThis & { __thunkFileLocks?: Map<string, Promise<unknown>> };
+const locks = g.__thunkFileLocks ??= new Map<string, Promise<unknown>>();
 
 export async function withFileLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const previous = locks.get(file) ?? Promise.resolve();

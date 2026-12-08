@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { accessConfigFromEnv, denyReason, TAILSCALE_USER_HEADER } from "./lib/access";
+import { accessConfigFromEnv, denyReason, guestEntry, TAILSCALE_USER_HEADER } from "./lib/access";
 
 const access = accessConfigFromEnv(process.env);
 
@@ -14,7 +14,12 @@ export function proxy(req: NextRequest) {
     tailscaleUser: req.headers.get(TAILSCALE_USER_HEADER),
   };
   const reason = denyReason(request, access);
-  if (!reason) return NextResponse.next();
+  if (req.nextUrl.pathname.startsWith('/shared-canvas/') && (!reason || guestEntry(req.nextUrl.pathname, req.method, request, access))) {
+    const headers = new Headers(req.headers);
+    headers.set('x-thunk-shared-layout', '1');
+    return NextResponse.next({ request: { headers } });
+  }
+  if (!reason || guestEntry(req.nextUrl.pathname, req.method, request, access)) return NextResponse.next();
   console.warn(`[access] denied ${req.method} ${req.nextUrl.pathname}: ${reason} (host=${request.host ?? "-"}, origin=${request.origin ?? "-"})`);
   const message = access.trustedHosts.length ? "Forbidden" : "Forbidden: local access only";
   return req.nextUrl.pathname.startsWith("/api/")
