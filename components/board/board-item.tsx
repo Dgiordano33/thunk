@@ -134,7 +134,7 @@ export const BoardItem = memo(function BoardItem({ card: c, base, visible, selec
       {c.by && !writing && <span className="board-object-control board-author" title={`Canvas contribution from ${c.by.name}`}>
           <SparklesIcon aria-hidden="true"/>{c.by.name}
       </span>}
-      {!c.prompt && !writing && <BoardToolbar data-board-control aria-label={`${label} actions`} className={cn('absolute -top-8 right-0 rounded-md border bg-popover p-0.5 shadow-sm', chrome)}>
+      {!c.prompt && !writing && <BoardToolbar data-board-control aria-label={`${label} actions`} className={cn('absolute -top-8 right-0 z-3 rounded-md border bg-popover p-0.5 shadow-sm', chrome)}>
         {(c.kind === 'image' || plotted) && <>
           <BoardToggle size="xs" pressed={tool === 'pin'} onPressedChange={on => setTool(on ? 'pin' : 'none')}><MapPinIcon aria-hidden="true"/>Pin</BoardToggle>
           <BoardToggle size="xs" pressed={tool === 'draw'} onPressedChange={on => setTool(on ? 'draw' : 'none')}><PencilIcon aria-hidden="true"/>Draw</BoardToggle>
