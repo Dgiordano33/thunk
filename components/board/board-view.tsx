@@ -546,7 +546,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
         <BoardRoster members={members} agents={agents} turns={turns} cards={cards} queued={presence.queued} reports={reports}
             following={following} follow={follow} stop={id => { void api.control(id, { action: 'close' }).catch(fail); }}
             undo={id => void undoTurn(id)} canStart={selection.length > 0} start={() => openAsk(true)}/>
-        <BoardDock tool={tool} choose={choose} pending={pending} ask={() => openAsk()} settings={settings} setSettings={setSettings}
+        <BoardDock tool={tool} choose={choose} pending={pending} selected={selection.length} ask={() => openAsk()} settings={settings} setSettings={setSettings}
             decorate={decorate} canDecorate={cards.some(c => selection.includes(c.id) && ['sticky', 'shape', 'section'].includes(c.kind))}/>
         <BoardUndo undo={history.undo} redo={history.redo} step={direction => void history.step(direction)}/>
         <BoardZoom handle={handle} fit={fit}/>
