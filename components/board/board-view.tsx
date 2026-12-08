@@ -22,6 +22,7 @@ import { ModelSelect } from '@/components/chat/model-select';
 import { NewCanvasDialog } from './canvas-name-dialog';
 import { itemLabel, type CardAction, type ItemActions } from './board-item';
 import { BoardButton, BoardPopover } from './board-ui';
+import { ShareCanvas } from './share-canvas';
 import { BoardDock, BoardUndo, BoardZoom, type ToolSettings } from './board-dock';
 import { BoardAsk } from './board-ask';
 import { BoardRoster } from './board-roster';
@@ -534,6 +535,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
                     onClick={() => handle.api.inline.start(CANVAS_TITLE)} onKeyDown={e => {
                         if (e.key === 'F2') { e.preventDefault(); handle.api.inline.start(CANVAS_TITLE); }
                     }}>{title}</button></h1>}
+            <ShareCanvas projectId={projectId} boardId={boardId} title={title}/>
             <BoardPopover title="Canvas settings" align="start" className="w-64" trigger={<BoardButton size="icon-xs" variant="ghost" aria-label="Canvas settings"><EllipsisIcon/></BoardButton>}>
                 <BoardButton size="sm" variant="ghost" onClick={() => setCreating(true)}><PlusIcon/>New canvas</BoardButton>
                 <div className="mt-2 flex items-center justify-between gap-2 border-t pt-3 text-xs">

@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { listProjects } from "@/lib/db/repo/projects";
 import { initialOnboarding, ONBOARDING_COOKIE } from "@/lib/onboarding";
 import { isMobileRequest } from "@/components/mobile/viewport.server";
@@ -24,6 +24,12 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const look = await getLook();
+  if ((await headers()).get('x-thunk-shared-layout') === '1') {
+    return <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${lookClass(look)} h-full antialiased`}>
+      <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
+      <body className="h-full">{children}</body>
+    </html>;
+  }
   const projects = await listProjects();
   const onboarding = initialOnboarding((await cookies()).get(ONBOARDING_COOKIE)?.value, projects.length > 0);
   const initialDesktop = !(await isMobileRequest());

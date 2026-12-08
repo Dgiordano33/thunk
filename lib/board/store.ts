@@ -1,5 +1,7 @@
 import 'server-only';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { writes } from './shared-state';
+import { protect } from './human-presence';
 import path from 'node:path';
 import { withFileLock, readOptional } from '@/lib/notes/file-write';
 import { HttpError } from '@/lib/api/errors';
@@ -11,7 +13,7 @@ import { summarizeTurn, type TurnJournal } from './turns';
 
 /** Geometry can still be saved when a concurrent tool call edited a card's text. */
 export const GEOMETRY = new Set(['x', 'y', 'width', 'height', 'below', 'fixedWidth', 'z']);
-export type BoardRecord = Board & { journal?: TurnJournal[] };
+export type BoardRecord = Board & { journal?: TurnJournal[]; sharedOperations?: string[] };
 type StoredSnapshot = { board: BoardRecord; cards: Card[] };
 export const validId = (id: string) => /^[a-zA-Z0-9_-]{1,80}$/.test(id);
 export function cardFile(dir: string, id: string) {
@@ -41,6 +43,7 @@ export async function readBoard(dir: string): Promise<BoardRecord> {
 export async function saveBoard(dir: string, board: BoardRecord) {
     board.rev++;
     await atomic(path.join(dir, 'board.json'), JSON.stringify(board));
+    writes.emit(dir, board.rev);
 }
 export async function readCard(dir: string, id: string): Promise<Card> {
     const raw = await readOptional(cardFile(dir, id));
@@ -57,13 +60,25 @@ export async function snapshot(dir: string): Promise<StoredSnapshot> {
     const [board, cards] = await Promise.all([readBoard(dir), Promise.all(entries.filter(f => f.endsWith('.json')).map(f => readCard(dir, f.slice(0, -5))))]);
     return { board, cards };
 }
-export function boardSnapshot({ board: { journal, ...board }, cards }: StoredSnapshot): Snapshot {
+export function boardSnapshot({ board: { journal, sharedOperations: _receipts, ...board }, cards }: StoredSnapshot): Snapshot {
+    void _receipts;
     return { board: { ...board, turns: journal?.map(summarizeTurn) ?? [] }, cards };
 }
 export async function saveCard(dir: string, card: Card) {
-    card.rev++;
-    await atomic(cardFile(dir, card.id), JSON.stringify(card));
-    return card;
+    const file = cardFile(dir, card.id);
+    const [original, board] = await Promise.all([readOptional(file), readBoard(dir)]);
+    const before = original ? JSON.parse(original) as Card : undefined;
+    if (before && changedKeys(before, card).some(key => !GEOMETRY.has(key))) protect(dir, card.id);
+    const next = { ...card, rev: (before?.rev ?? card.rev) + 1 };
+    await atomic(file, JSON.stringify(next));
+    try {
+        await saveBoard(dir, board);
+    } catch (error) {
+        if (original) await atomic(file, original);
+        else await rm(file, { force: true });
+        throw error;
+    }
+    return next;
 }
 
 /** Defaults and estimates shared by editor routes and agent tools. */
@@ -90,9 +105,8 @@ export async function addCard(dir: string, input: Partial<Card>, sourceId?: stri
         Object.assign(card, placement(cards.filter(c => c.kind !== 'section'), source, card.width, direction, card.height));
         if (source && direction === 'below' && card.x === source.x && card.y === source.y + source.height + GAP) card.below = source.id;
     }
-    if (!sourceId) return saveCard(dir, card);
-    const edge = newEdge(sourceId, card.id);
-    return (await commitChanges(dir, state, { cards: [{ id: card.id, before: null, after: card }], edges: [{ id: edge.id, before: null, after: edge }] })).cards[0];
+    const edge = sourceId ? newEdge(sourceId, card.id) : null;
+    return (await commitChanges(dir, state, { cards: [{ id: card.id, before: null, after: card }], edges: edge ? [{ id: edge.id, before: null, after: edge }] : [] })).cards[0];
 }
 
 export const newEdge = (source: string, target: string, extra: Partial<Pick<Edge, 'label' | 'by'>> = {}): Edge =>
@@ -115,6 +129,7 @@ export async function commitChanges(dir: string, state: StoredSnapshot, diff: Bo
             if (keys.some(key => !equal(c.before![key], current[key]))) throw new HttpError(409, 'An object changed on the canvas');
         }
     }
+    for (const c of diff.cards) if (!c.after || c.before && changedKeys(c.before, c.after).some(k => !GEOMETRY.has(k))) protect(dir, c.id);
     check(original.cards, diff.cards);
     check(original.edges, diff.edges);
     const next = applyBoardDiff(original, diff);
@@ -132,7 +147,10 @@ export async function commitChanges(dir: string, state: StoredSnapshot, diff: Bo
     const changed = new Set(diff.cards.map(c => c.id));
     const saved = next.cards.filter(c => changed.has(c.id)).map(c => ({ ...c, rev: revisions.get(c.id) ?? (c.rev ? Math.max(c.rev, state.board.rev) : 0) }));
     try {
-        for (const card of saved) await saveCard(dir, card);
+        for (const card of saved) {
+            card.rev++;
+            await atomic(cardFile(dir, card.id), JSON.stringify(card));
+        }
         for (const c of removed) await rm(cardFile(dir, c.id), { force: true });
         await saveBoard(dir, result);
     } catch (error) {
