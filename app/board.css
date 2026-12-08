@@ -84,6 +84,16 @@
 .board-object[data-kind="doc"] { min-width: 48px; min-height: 34px; max-width: max(900px, var(--resize-width, var(--object-width))); padding: 3px 7px 4px; }
 .board-object[data-kind="doc"][data-fitted] { max-width: 900px; overflow-wrap: anywhere; }
 .board-object[data-kind="section"] { border-radius: 16px; }
+/*
+ * Card chrome (toolbar, grip, author, comment panel) lives inside the card, so it can only rise as high as the card.
+ * Cards showing chrome lift above their neighbours in tiers: a visible comment panel, then hover/focus, then the
+ * selected card or one with a comment open. All stay under the selection outline (5000). Sections never lift, so
+ * they cannot cover what is inside them.
+ */
+.board-object { z-index: var(--object-z); }
+.board-object:not([data-kind="section"])[data-lift="panel"] { z-index: calc(2000 + var(--object-z)); }
+.board-object:not([data-kind="section"]):is(:hover, :focus-within) { z-index: calc(3000 + var(--object-z)); }
+.board-object:not([data-kind="section"]):is([data-lift="open"], [data-writing], [data-dragging]) { z-index: calc(4000 + var(--object-z)); }
 .board-object:is([data-chosen], [data-lassoed], [data-writing]):not([data-dragging]) {
   outline: calc(1.5px / var(--canvas-zoom)) solid var(--board-selection); outline-offset: calc(2px / var(--canvas-zoom));
 }
@@ -244,7 +254,7 @@
 
 .board-ask-anchor { position: absolute; z-index: 6500; margin-top: calc(14px / var(--canvas-zoom)); }
 .board-ask-align { width: max-content; }
-.board-ask-trigger { translate: -50% 0; border-radius: 999px; background: var(--card); }
+.board-ask-trigger { translate: -50% 0; max-width: 280px; border-radius: 999px; background: var(--card); }
 .board-ask-pending { position: absolute; bottom: 68px; left: 50%; z-index: 18; width: 1px; height: 1px; }
 .board-ask-form { width: min(502px, calc(100vw - 24px)); padding: 9px; }
 .board-ask-row { display: flex; align-items: center; gap: 6px; padding: 6px; background: var(--background); border: 1px solid var(--border); border-radius: 8px; }

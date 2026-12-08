@@ -4,10 +4,12 @@ import path from "node:path";
 import { z } from "zod";
 import { readOptional, replaceFile, withFileLock } from "@/lib/notes/file-write";
 import { sharedConfigDir } from "@/lib/projects/paths";
+import { OPEN_MODEL_PROVIDERS, type OpenModelProviderId } from "@/lib/agent/opencode/providers";
 
 /**
  * Integration credentials, in `~/.thunk/config/integrations.json` (0600). Agents may not read, edit or write it
- * (lib/agent/options.ts). SLACK_BOT_TOKEN, SLACK_USER_ID and LINEAR_API_KEY in the environment win over the file.
+ * (lib/agent/options.ts). SLACK_BOT_TOKEN, SLACK_USER_ID, LINEAR_API_KEY and open-model keys such as DEEPSEEK_API_KEY
+ * in the environment win over the file.
  */
 const Integrations = z.object({
   slack: z.object({
@@ -23,6 +25,10 @@ const Integrations = z.object({
     /** Move issues when their tasks start or finish in Thunk (lib/integrations/linear/writeback.ts). */
     writeBack: z.boolean().default(true),
   }).default({ projects: {}, writeBack: true }),
+  /** API keys for open-model providers run through OpenCode, by provider id (lib/agent/opencode/providers.ts). */
+  openModels: z.object({
+    keys: z.record(z.string(), z.string()).default({}),
+  }).default({ keys: {} }),
 });
 type Integrations = z.infer<typeof Integrations>;
 
@@ -92,3 +98,34 @@ export function publicSlack(s: SlackSettings) {
   return { hasToken: Boolean(s.botToken), tokenHint: s.botToken ? `…${s.botToken.slice(-4)}` : null, userId: s.userId, enabled: s.enabled, tokenFromEnv: s.tokenFromEnv, userFromEnv: s.userFromEnv };
 }
 export type PublicSlack = ReturnType<typeof publicSlack>;
+
+export type OpenModelKey = { provider: OpenModelProviderId; key: string; fromEnv: boolean };
+
+/** Configured open-model provider keys; the environment wins over the file. */
+export async function openModelKeys(): Promise<OpenModelKey[]> {
+  const { openModels } = (await read()).config;
+  return OPEN_MODEL_PROVIDERS.flatMap((p) => {
+    const envKey = process.env[p.env]?.trim();
+    const key = envKey || openModels.keys[p.id]?.trim();
+    return key ? [{ provider: p.id, key, fromEnv: Boolean(envKey) }] : [];
+  });
+}
+
+/** `key: ""` clears the stored key. */
+export async function updateOpenModelKey(provider: OpenModelProviderId, key: string) {
+  await write((config) => {
+    const keys = { ...config.openModels.keys };
+    if (key.trim()) keys[provider] = key.trim();
+    else delete keys[provider];
+    return { ...config, openModels: { ...config.openModels, keys } };
+  });
+}
+
+/** What the browser may see: never the key itself. */
+export function publicOpenModelKeys(keys: OpenModelKey[]) {
+  return OPEN_MODEL_PROVIDERS.map((p) => {
+    const k = keys.find((x) => x.provider === p.id);
+    return { provider: p.id, hasKey: Boolean(k), keyHint: k ? `…${k.key.slice(-4)}` : null, fromEnv: k?.fromEnv ?? false };
+  });
+}
+export type PublicOpenModelKey = ReturnType<typeof publicOpenModelKeys>[number];

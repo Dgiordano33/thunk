@@ -120,13 +120,13 @@ export const BoardItem = memo(function BoardItem({ card: c, base, visible, selec
     const chrome = 'board-object-control';
     const quick = active && boardTool === 'write' && !writing && !inline && ['doc', 'sticky', 'shape'].includes(c.kind);
     const article = <BoardCard value={c.id} x={c.x} y={c.y} ref={ref} data-card data-id={c.id} data-kind={c.kind}
-        data-fitted={fitted ? '' : undefined} data-attributed={agentColor ? '' : undefined} data-chosen={selected ? '' : undefined} data-active={active ? '' : undefined} data-writing={writing || inline ? '' : undefined} data-animated={animated ? '' : undefined}
+        data-fitted={fitted ? '' : undefined} data-attributed={agentColor ? '' : undefined} data-chosen={selected ? '' : undefined} data-lift={selected || activeThread ? 'open' : side && visible ? 'panel' : undefined} data-active={active ? '' : undefined} data-writing={writing || inline ? '' : undefined} data-animated={animated ? '' : undefined}
         data-tinted={c.color ? '' : undefined} data-connect-tool={boardTool === 'connector' ? '' : undefined} data-color={c.color ?? (c.kind === 'sticky' ? 'yellow' : 'gray')}
         aria-label={label} tabIndex={c.prompt ? -1 : 0} className="board-object group"
         style={{
             '--object-x': `${c.x}px`, '--object-y': `${c.y}px`, '--object-width': fitted ? 'max-content' : `${c.width}px`,
             '--object-height': ['section', 'shape', 'sticky', 'drawing'].includes(c.kind) ? `${c.height}px` : undefined,
-            '--author-color': agentColor ? `var(--agent-${agentColor})` : undefined, zIndex: order,
+            '--author-color': agentColor ? `var(--agent-${agentColor})` : undefined, '--object-z': order,
         } as React.CSSProperties}
         onFocus={e => { if (e.target === e.currentTarget && !selected && !c.prompt) useBoard.getState().select([c.id]); }}
         onClick={e => { if (!writing && (e.target as HTMLElement).closest('[data-doc-preview] a')) e.preventDefault(); }}>
@@ -134,7 +134,7 @@ export const BoardItem = memo(function BoardItem({ card: c, base, visible, selec
       {c.by && !writing && <span className="board-object-control board-author" title={`Canvas contribution from ${c.by.name}`}>
           <SparklesIcon aria-hidden="true"/>{c.by.name}
       </span>}
-      {!c.prompt && !writing && <BoardToolbar data-board-control aria-label={`${label} actions`} className={cn('absolute -top-8 right-0 rounded-md border bg-popover p-0.5 shadow-sm', chrome)}>
+      {!c.prompt && !writing && <BoardToolbar data-board-control aria-label={`${label} actions`} className={cn('absolute -top-8 right-0 z-3 rounded-md border bg-popover p-0.5 shadow-sm', chrome)}>
         {(c.kind === 'image' || plotted) && <>
           <BoardToggle size="xs" pressed={tool === 'pin'} onPressedChange={on => setTool(on ? 'pin' : 'none')}><MapPinIcon aria-hidden="true"/>Pin</BoardToggle>
           <BoardToggle size="xs" pressed={tool === 'draw'} onPressedChange={on => setTool(on ? 'draw' : 'none')}><PencilIcon aria-hidden="true"/>Draw</BoardToggle>

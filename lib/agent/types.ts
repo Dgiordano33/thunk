@@ -15,9 +15,11 @@ export type SessionOrigin =
 export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "bypassPermissions"] as const;
 export type HarnessPermissionMode = (typeof PERMISSION_MODES)[number];
 
-export type AgentProvider = "claude" | "codex";
+export type AgentProvider = "claude" | "codex" | "opencode";
 
-export const PROVIDER_LABELS: Record<AgentProvider, string> = { claude: "Claude", codex: "Codex" };
+export const AGENT_PROVIDERS: readonly AgentProvider[] = ["claude", "codex", "opencode"];
+
+export const PROVIDER_LABELS: Record<AgentProvider, string> = { claude: "Claude", codex: "Codex", opencode: "Open models" };
 
 export type ModelOption = { id: string; label: string; provider: AgentProvider; description?: string };
 
@@ -28,14 +30,18 @@ export const CLAUDE_MODELS: ModelOption[] = [
   { id: "claude-fable-5-1", label: "Fable 5.1", provider: "claude" },
 ];
 
-/** Claude ids and aliases go to the Agent SDK; anything else is a Codex model (list comes from `codex app-server`). */
+/**
+ * Claude ids and aliases go to the Agent SDK; OpenCode's `provider/model` ids (e.g. `deepseek/deepseek-flash`)
+ * run on OpenCode; anything else is a Codex model (list comes from `codex app-server`).
+ */
 export function providerOf(model: string | null | undefined): AgentProvider {
-  return !model || /^(claude|opus|sonnet|haiku|fable)\b/i.test(model) ? "claude" : "codex";
+  if (!model || /^(claude|opus|sonnet|haiku|fable)\b/i.test(model)) return "claude";
+  return model.includes("/") ? "opencode" : "codex";
 }
 
-/** Plan mode is a Claude Agent SDK feature; Codex sessions only get modes that map onto its approval policies. */
+/** Plan mode is a Claude Agent SDK feature; Codex and OpenCode sessions only get modes that map onto their approvals. */
 export function permissionModesFor(provider: AgentProvider): readonly HarnessPermissionMode[] {
-  return provider === "codex" ? PERMISSION_MODES.filter((m) => m !== "plan") : PERMISSION_MODES;
+  return provider === "claude" ? PERMISSION_MODES : PERMISSION_MODES.filter((m) => m !== "plan");
 }
 
 export type SessionState = "starting" | "idle" | "running" | "awaiting" | "closed" | "error";

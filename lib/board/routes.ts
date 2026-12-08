@@ -11,6 +11,7 @@ import { PORTS } from './connector';
 import { activeBoardTurns, activeJournalIds } from './presence';
 import { visualKey } from './pending';
 import { handle, HttpError, parseBody } from '@/lib/api/http';
+import { AGENT_PROVIDERS } from '@/lib/agent/types';
 import { boardFor, addImageCard, createCanvas, updateCanvas } from './service';
 import { listCanvasesWithStatus } from './canvases';
 import { addCard, assetBytes, lock, patchCard, readBoard, readCard, saveBoard, saveCard, snapshot } from './store';
@@ -60,7 +61,7 @@ const patch = z.object({
     markdown: markdown.optional(), contentJson: contentJson.optional(), comments: comments.optional(), chart: z.unknown().optional(), strokes: strokes.optional(),
 }).strict();
 
-const actor = z.object({ sessionId: id, name: z.string().max(200), role: z.enum(['canvas', 'chief', 'worker', 'scout', 'chat']), provider: z.enum(['claude', 'codex']) });
+const actor = z.object({ sessionId: id, name: z.string().max(200), role: z.enum(['canvas', 'chief', 'worker', 'scout', 'chat']), provider: z.enum(AGENT_PROVIDERS) });
 const chartSchema = z.unknown().transform(validChart);
 const cardSchema = z.object({
     id, rev: z.number().int().min(0), kind, title: z.string().max(200), ...geometry, ...layout, markdown,

@@ -188,6 +188,7 @@ Each sign-in is stored on the server. `thunk doctor` shows which ones work.
 |---|---|
 | Claude | `claude setup-token`, then put the token in `CLAUDE_CODE_OAUTH_TOKEN` with `thunk env` |
 | Codex | `codex login --device-auth` |
+| Open models | `thunk env`, add `DEEPSEEK_API_KEY=…` or `OPENROUTER_API_KEY=…`, then `thunk restart` (or add the key in **Settings → Agents**). See [Open models](opencode.md). |
 | GitHub | Create a fine-grained token at [github.com/settings/personal-access-tokens](https://github.com/settings/personal-access-tokens), then `gh auth login --with-token` and `gh auth setup-git` |
 
 ## Troubleshooting

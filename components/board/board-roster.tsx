@@ -14,7 +14,7 @@ export type AgentChoice = { id: string; name: string; model?: string; state: Pre
 function AgentMark({ actor, state, color }: { actor: Actor; state: Presence['state']; color: number }) {
     const glyph = state === 'waiting' ? '!' : state === 'done' ? '✓' : '';
     const order = actor.name.match(/ (\d+)$/)?.[1];
-    const initials = actor.role === 'canvas' ? order ? `C${order}` : actor.provider === 'claude' ? 'CL' : 'CX' : actor.name[0];
+    const initials = actor.role === 'canvas' ? order ? `C${order}` : ({ claude: 'CL', codex: 'CX', opencode: 'OM' } as const)[actor.provider] : actor.name[0];
     return <span className="board-agent-mark" data-state={state} style={agentPaint(color)} aria-hidden="true">
         <BoardAvatar>{initials}</BoardAvatar>
         <span>{glyph}</span>

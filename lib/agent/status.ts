@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { env } from "@/lib/env";
 import { listCodexModels } from "./codex/models";
+import { configuredProviders, opencodeBinary } from "./opencode/server";
 import { checkResult, type AgentStatuses } from "./readiness";
 const exec = promisify(execFile);
 /** Sessions run on the Agent SDK's bundled CLI, so check that rather than a global `claude`. */
@@ -50,10 +51,19 @@ async function check(provider: "claude" | "codex") {
     return checkResult(provider, { error: true });
   }
 }
+/** OpenCode needs its binary and at least one provider key; there is no sign-in. */
+async function checkOpencode() {
+  try {
+    await exec(opencodeBinary(), ["--version"], { timeout: 10_000 });
+  } catch (error) {
+    return checkResult("opencode", { missing: (error as NodeJS.ErrnoException).code === "ENOENT", error: true });
+  }
+  return checkResult("opencode", { signedIn: (await configuredProviders()).length > 0 });
+}
 let cached: { at: number; result: Promise<AgentStatuses> } | undefined;
 export function agentStatus(refresh = false) {
   if (!cached || refresh || Date.now() - cached.at > 30_000) {
-    cached = { at: Date.now(), result: Promise.all([check("claude"), check("codex")]).then(([claude, codex]) => ({ claude, codex })) };
+    cached = { at: Date.now(), result: Promise.all([check("claude"), check("codex"), checkOpencode()]).then(([claude, codex, opencode]) => ({ claude, codex, opencode })) };
   }
   return cached.result;
 }

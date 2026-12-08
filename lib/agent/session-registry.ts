@@ -8,6 +8,7 @@ import "server-only";
 import type { PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import { createClaudeDriver } from "./claude-driver";
 import { createCodexDriver } from "./codex/driver";
+import { createOpencodeDriver } from "./opencode/driver";
 import type { WorkspaceContext } from "@/lib/projects";
 import type { SessionOrigin } from "@/lib/agent/types";
 import { providerOf, type HarnessEvent, type HarnessEventBody, type SessionMeta, type SessionState, type WaitingOn } from "./types";
@@ -34,7 +35,7 @@ export type TurnState = {
 };
 
 /**
- * One agent runtime (Claude Agent SDK query, or a Codex app-server thread) behind a live session.
+ * One agent runtime (Claude Agent SDK query, a Codex app-server thread, or an OpenCode session) behind a live session.
  * Drivers translate their runtime's stream into harness events via `emit`.
  */
 export type AgentDriver = {
@@ -174,7 +175,8 @@ export async function createSession(input: CreateSessionInput): Promise<LiveSess
   }
 
   // Drivers read project memory from disk.
-  const createDriver = providerOf(input.model) === "codex" ? createCodexDriver : createClaudeDriver;
+  const provider = providerOf(input.model);
+  const createDriver = provider === "codex" ? createCodexDriver : provider === "opencode" ? createOpencodeDriver : createClaudeDriver;
   const driver = await createDriver(live, { resume: input.resume });
   if (registry.has(id)) {
     driver.close(); // raced with a concurrent create

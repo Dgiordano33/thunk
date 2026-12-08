@@ -241,7 +241,7 @@ export const api = {
   runRoutine: (id: string) => post<{ run: RoutineRun }>(`/api/routines/${id}/run`, {}),
   listRoutineRuns: (id: string, limit = 20) => call<{ runs: RoutineRun[] }>(`/api/routines/${id}/runs?limit=${limit}`),
   cancelRoutineRun: (id: string, runId: string) => call(`/api/routines/${id}/runs/${runId}`, { method: "DELETE" }),
-  listModels: () => call<{ models: ModelOption[]; codexError: string | null }>("/api/models"),
+  listModels: () => call<{ models: ModelOption[]; codexError: string | null; opencodeError: string | null }>("/api/models"),
   // Sessions
   createSession: (body: {
     projectId?: string;

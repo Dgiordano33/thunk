@@ -8,6 +8,8 @@ const schema = z.object({
   DEFAULT_MODEL: z.string().min(1).default("claude-opus-5-5"),
   /** Codex CLI used for Codex models (`codex app-server`). */
   CODEX_BIN: z.string().min(1).optional(),
+  /** OpenCode CLI used for open models (`opencode serve`); defaults to the pinned @opencode/cli platform binary. */
+  OPENCODE_BIN: z.string().min(1).optional(),
   /** Remote access over Tailscale Serve (docs/remote.md); read by proxy.ts via lib/access.ts. */
   THUNK_TRUSTED_HOSTS: z.string().optional(),
   THUNK_TRUSTED_USER: z.string().optional(),

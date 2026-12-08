@@ -24,8 +24,8 @@ export const boardTools = [
 
 export type ToolSettings = { color?: BoardColor; shape: BoardShape; stickySize: number };
 
-export function BoardDock({ tool, choose, pending, ask, settings, setSettings, decorate, canDecorate }: {
-    tool: Tool; choose: (tool: Tool) => void; pending: number; ask: () => void; settings: ToolSettings;
+export function BoardDock({ tool, choose, pending, selected, ask, settings, setSettings, decorate, canDecorate }: {
+    tool: Tool; choose: (tool: Tool) => void; pending: number; selected: number; ask: () => void; settings: ToolSettings;
     setSettings: (s: ToolSettings) => void; decorate: (s: Partial<ToolSettings>) => void; canDecorate: boolean;
 }) {
     const styledTool = ['sticky', 'shape', 'section', 'draw'].includes(tool);
@@ -56,9 +56,10 @@ export function BoardDock({ tool, choose, pending, ask, settings, setSettings, d
             </div>}
         </BoardPopover>}
         <span className="board-chrome-rule" aria-hidden="true"/>
-        <Hint label="Ask an agent" shortcut="mod+enter">
+        {/* With a selection, Ask sends only those objects, so the board-wide pending count would mislead. */}
+        <Hint label={selected ? 'Ask about the selection' : pending ? `Send ${pending} pending ${pending === 1 ? 'change' : 'changes'}` : 'Ask an agent'} shortcut="mod+enter">
             <BoardButton size="sm" variant="default" className="board-ask-button" onClick={ask}>
-                <SparklesIcon aria-hidden="true"/>Ask{!!pending && <span className="board-pending-count" aria-label={`${pending} pending changes`}>{pending}</span>}
+                <SparklesIcon aria-hidden="true"/>Ask{!selected && !!pending && <span className="board-pending-count" aria-label={`${pending} pending ${pending === 1 ? 'change' : 'changes'}`}>{pending}</span>}
             </BoardButton>
         </Hint>
     </div>;

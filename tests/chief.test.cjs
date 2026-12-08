@@ -551,7 +551,7 @@ test("stats count each finish once, including after recovery", async () => {
   assert.equal(stats.outcome, "done");
   assert.match((await reports.savedReport(live.id)).content, /Cost: \$0\.2500 this round/);
   const summary = workersState.summarizeStats([stats, { ...stats, taskId: id(), rounds: 3, costUsd: 0.75, outcome: "done" }]);
-  assert.deepEqual(summary.map((s) => [s.model, s.tasks, s.avgRounds, s.firstRoundDone, s.totalCostUsd]), [["claude-sonnet-5-5", 2, 2, 1, 1]]);
+  assert.deepEqual(summary.map((s) => [s.model, s.tier, s.tasks, s.avgRounds, s.firstRoundDone, s.totalCostUsd]), [["claude-sonnet-5-5", "cheap", 2, 2, 1, 1]]);
 });
 
 test("a delegation plan waits for the person; approval delegates in order with dependencies, rejection tells the chief", async () => {

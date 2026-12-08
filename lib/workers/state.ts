@@ -1,3 +1,4 @@
+import { tierOf } from "./model-tiers";
 import type { DelegateInput, DelegationPlanInput, WorkerMode } from "./schema";
 
 /** A delegation waiting for a free slot or for the tasks it depends on. */
@@ -28,7 +29,7 @@ export function summarizeStats(stats: TaskStats[]) {
   return [...byModel].map(([model, rows]) => {
     const finished = rows.filter((r) => r.rounds > 0);
     return {
-      model, tasks: rows.length,
+      model, tier: tierOf(model), tasks: rows.length,
       avgCostUsd: round(finished.reduce((n, r) => n + r.costUsd, 0) / (finished.length || 1)),
       avgRounds: round(finished.reduce((n, r) => n + r.rounds, 0) / (finished.length || 1)),
       avgMinutes: round(finished.reduce((n, r) => n + r.durationMs, 0) / (finished.length || 1) / 60_000),
