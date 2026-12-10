@@ -39,13 +39,18 @@ export function pickCanvasAgent(agents: CanvasAgent[], status: (agent: CanvasAge
     return retire ? { agent: existing, retire } : { wait: true };
 }
 
-type Job = { scope?: Scope; options?: AskAgent; taskTitle?: string };
+type Job = { scope?: Scope; options?: AskAgent; taskTitle?: string; batch?: string };
+type TaskResult = { title: string; ok: boolean; cardIds: string[]; error?: string };
+/** One canvas_delegate call. When every assignment settles, the delegating agent gets a follow-up ask with the results. */
+type Batch = { address: BoardAddress; parentAgentId: string; ask: string; focus: string[]; total: number; results: TaskResult[] };
 const g = globalThis as typeof globalThis & {
     __thunkCanvasQueues?: Map<string, Job[]>;
     __thunkCanvasTurnWatchers?: WeakSet<LiveSession>;
+    __thunkCanvasBatches?: Map<string, Batch>;
 };
 const queues = (g.__thunkCanvasQueues ??= new Map());
 const watched = (g.__thunkCanvasTurnWatchers ??= new WeakSet());
+const batches: Map<string, Batch> = (g.__thunkCanvasBatches ??= new Map());
 
 function statusOf(address: BoardAddress, agent: CanvasAgent): AgentState {
     const live = getSession(agent.sessionId);
@@ -86,7 +91,7 @@ async function activateSession(
     if (!live) {
         if (existing) closeSession(existing.sessionId);
         live = await startSession({
-            workspaceId, model, permissionMode: 'default', title, origin,
+            workspaceId, model, permissionMode: options.acceptEdits && !readOnly ? 'acceptEdits' : 'default', title, origin,
             resumeSdkSessionId: existing && sameProvider ? existing.sdkSessionId ?? undefined : undefined,
         });
     } else if (live.meta.model !== model) {
@@ -149,8 +154,16 @@ function watch(live: LiveSession, address: BoardAddress, dir: string, agentId: s
         }
         if (event.type === 'status' && ['idle', 'closed', 'error'].includes(event.state)) {
             const run = boardTurn(address, live.id);
-            void finishing.then(() => {
+            void finishing.then(async () => {
                 if (run) finishBoardTurn(address, live.id, run.id);
+                if (run?.batch) {
+                    const journal = (await readBoard(dir)).journal?.find(j => j.id === run.id);
+                    settleTask(run.batch, {
+                        title: run.taskTitle ?? run.ask, ok: event.state === 'idle',
+                        cardIds: journal?.cards.flatMap(c => c.after ? [c.id] : []) ?? [],
+                        error: event.state === 'idle' ? undefined : `The agent ${event.state === 'error' ? 'failed' : 'stopped'} before finishing`,
+                    });
+                }
                 return drainQueue(address, dir);
             }).catch(console.error);
         }
@@ -170,7 +183,7 @@ async function imageFor(dir: string, c: Card): Promise<PromptImage> {
 
 type SendResult = { sessionId?: string; sent: boolean; held: number; queued: number; wait?: boolean };
 
-async function sendNow(address: BoardAddress, dir: string, { scope, options, taskTitle }: Job): Promise<SendResult> {
+async function sendNow(address: BoardAddress, dir: string, { scope, options, taskTitle, batch }: Job): Promise<SendResult> {
     const { projectId, boardId } = address;
     const state = await lock(dir, () => snapshot(dir));
     const text = isFocus(scope) ? scope.prompt?.trim() : undefined, ask = isFocus(scope);
@@ -208,7 +221,7 @@ async function sendNow(address: BoardAddress, dir: string, { scope, options, tas
         if (retire) closeSession(retire.sessionId);
         const { live, agent: current } = await activateSession(address, dir, latest.board, workspace.id, agent, options ?? {}, plan);
         const id = crypto.randomUUID(), now = new Date().toISOString();
-        startBoardTurn(address, live, { id, ask: askLabel, area, selection: new Set(selection), taskTitle });
+        startBoardTurn(address, live, { id, ask: askLabel, area, selection: new Set(selection), taskTitle, batch });
         try {
             pushUserMessage(live, message, { images });
         } catch (error) {
@@ -258,13 +271,20 @@ function drainQueue(address: BoardAddress, dir: string) {
         const jobs = queues.get(key);
         if (!jobs?.length) return;
         for (let index = 0; index < jobs.length;) {
+            const job = jobs[index];
+            const fail = (error: string) => settleTask(job.batch, { title: job.taskTitle ?? 'Assignment', ok: false, cardIds: [], error });
             try {
-                const result = await sendNow(address, dir, jobs[index]);
+                const result = await sendNow(address, dir, job);
                 if (result.wait) { index++; continue; }
-                if (!result.sent) emitBoardEvent(address, { type: 'notice', message: 'The queued ask has no remaining objects.' });
+                if (!result.sent) {
+                    emitBoardEvent(address, { type: 'notice', message: 'The queued ask has no remaining objects.' });
+                    fail('Nothing was left to send');
+                }
                 if (result.held) emitBoardEvent(address, { type: 'notice', message: `${result.held} more visual cards are pending.` });
             } catch (error) {
-                emitBoardEvent(address, { type: 'notice', message: error instanceof Error ? error.message : String(error), error: true });
+                const message = error instanceof Error ? error.message : String(error);
+                emitBoardEvent(address, { type: 'notice', message, error: true });
+                fail(message);
             }
             jobs.splice(index, 1);
             setBoardQueue(address, jobs.length);
@@ -284,21 +304,54 @@ export async function delegateBoard(live: LiveSession, tasks: { title: string; b
     const address = { projectId: live.ctx.project.id, boardId: origin.boardId ?? 'main' };
     const run = boardTurn(address, live.id);
     if (!run || run.taskTitle) throw new Error('Only the agent handling the original canvas ask can delegate');
+    const parent = (await readBoard((await boardFor(address.projectId, address.boardId)).dir)).agents.find(a => a.sessionId === live.id);
     const focus = [...run.selection];
+    // Count launches before arming the batch so an assignment that finishes during the loop cannot report early.
+    const batchId = crypto.randomUUID();
+    if (parent) batches.set(batchId, { address, parentAgentId: parent.id, ask: run.ask, focus, total: Infinity, results: [] });
     const results = [];
     for (const task of tasks) {
         try {
             const result = await enqueueBoardJob(address, {
                 scope: { focus, prompt: task.brief },
-                options: { newAgent: true, model: task.model ?? live.meta.model, allowRepoEdits: !origin.readOnly && task.edit_repo },
+                // The person asked for the swarm, so assignments may edit unless the delegator marks one read-only.
+                options: { newAgent: true, model: task.model ?? live.meta.model, allowRepoEdits: task.edit_repo !== false, acceptEdits: true },
                 taskTitle: task.title,
+                batch: parent && batchId,
             });
+            if (!result.sent && !result.queued) throw new Error('Nothing to send');
             results.push({ title: task.title, status: result.sent ? 'working' : 'queued', sessionId: result.sent ? result.sessionId : undefined });
         } catch (error) {
             results.push({ title: task.title, status: 'failed', error: error instanceof Error ? error.message : String(error) });
         }
     }
+    const batch = batches.get(batchId);
+    if (batch) {
+        batch.total = results.filter(r => r.status !== 'failed').length;
+        if (!batch.total) batches.delete(batchId);
+        else reportIfDone(batchId);
+    }
     return results;
+}
+
+function settleTask(batchId: string | undefined, result: TaskResult) {
+    const batch = batchId ? batches.get(batchId) : undefined;
+    if (!batch) return;
+    batch.results.push(result);
+    reportIfDone(batchId!);
+}
+
+/** Hand the finished swarm back to the agent that delegated it, through the same queue as any other ask. */
+function reportIfDone(batchId: string) {
+    const batch = batches.get(batchId);
+    if (!batch || batch.results.length < batch.total) return;
+    batches.delete(batchId);
+    const lines = batch.results.map(r => `- ${r.title}: ${r.ok ? `finished, ${r.cardIds.length} card${r.cardIds.length === 1 ? '' : 's'}` : `did not finish (${r.error ?? 'unknown error'})`}`);
+    const prompt = `Your delegated canvas agents have finished.\n${lines.join('\n')}\n` +
+        `Their result cards are in this update. Review them against the original ask (${JSON.stringify(batch.ask)}) and reply with one combined answer: what was done, what conflicts or gaps remain, and what should happen next. Do not delegate the same assignments again.`;
+    const focus = [...new Set([...batch.focus, ...batch.results.flatMap(r => r.cardIds)])];
+    void enqueueBoardJob(batch.address, { scope: { focus, prompt }, options: { agentId: batch.parentAgentId } })
+        .catch(error => emitBoardEvent(batch.address, { type: 'notice', message: `Could not report the swarm back: ${error instanceof Error ? error.message : String(error)}`, error: true }));
 }
 
 async function enqueueBoardJob(address: BoardAddress, job: Job) {
