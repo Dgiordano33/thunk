@@ -55,3 +55,9 @@ test("waiting agents, terminals and previews are counted but do not block", () =
   assert.equal(activity.terminals, 1);
   assert.equal(activity.previews, 1);
 });
+
+test("a finished canvas turn with an active background job still blocks a restart", () => {
+  const activity = summarizeActivity({ ...idle, sessions: [{ status: "idle", background: true }] });
+  assert.equal(activity.busy, true);
+  assert.equal(activity.agentsRunning, 1);
+});

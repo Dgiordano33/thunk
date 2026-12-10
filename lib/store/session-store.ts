@@ -183,7 +183,8 @@ function setDocStatus(s: SessionData, id: string | undefined, status: DocumentSt
 /** Shared by live SSE and hydration. Only collections owned by this unpublished batch can be mutated. */
 function reduce(s: SessionData, e: HarnessEvent, write: BatchWriter): Partial<SessionData> {
   switch (e.type) {
-    case "board_op": return {};
+    case "board_op":
+    case "background_task": return {};
     case "init":
       return s.meta
         ? { meta: { ...s.meta, sdkSessionId: e.sdkSessionId, model: e.model, permissionMode: e.permissionMode } }

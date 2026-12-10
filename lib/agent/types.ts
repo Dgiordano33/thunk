@@ -61,6 +61,7 @@ export type PermissionSuggestion = Record<string, unknown>;
 
 export type HarnessEventBody =
   | { type: "board_op"; boardId: string; op: import("@/lib/board/types").BoardOp }
+  | { type: "background_task"; taskId: string; description?: string }
   | {
       type: "init";
       sdkSessionId: string;

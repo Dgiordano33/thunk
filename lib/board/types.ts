@@ -138,6 +138,7 @@ export type Presence = {
     agentId?: string;
     model?: string;
     href?: string;
+    background?: true;
     /** The actor's color on this board, assigned in order of arrival. */
     color: number;
     state: 'working' | 'waiting' | 'done' | 'idle';

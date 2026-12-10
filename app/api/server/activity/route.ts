@@ -3,6 +3,7 @@ import { listLiveSessions } from "@/lib/agent/session-registry";
 import { runtimeActivity } from "@/lib/projects/runtime";
 import { routinesState } from "@/lib/routines/state";
 import { summarizeActivity } from "@/lib/server/activity";
+import { boardHasBackgroundTasks } from "@/lib/board/presence";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,11 @@ export const dynamic = "force-dynamic";
 export const GET = handle(async () => {
   const { processes, locks } = runtimeActivity();
   return Response.json(summarizeActivity({
-    sessions: listLiveSessions().map((live) => ({ status: live.meta.status })),
+    sessions: listLiveSessions().map(({ id, meta }) => ({
+      status: meta.status,
+      background: meta.origin?.kind === "board" &&
+        boardHasBackgroundTasks({ projectId: meta.projectId, boardId: meta.origin.boardId ?? "main" }, id),
+    })),
     routineRuns: routinesState.active.size,
     processes,
     workspaceLocks: locks,

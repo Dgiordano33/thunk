@@ -18,7 +18,7 @@ export type ServerActivity = {
 };
 
 export type ActivityInput = {
-  sessions: { status: SessionState }[];
+  sessions: { status: SessionState; background?: boolean }[];
   routineRuns: number;
   processes: { kind: ProcessKind; running: boolean }[];
   /** Workspaces holding the operation lock (setup, archive, checkpoint). */
@@ -30,7 +30,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export function summarizeActivity({ sessions, routineRuns, processes, workspaceLocks }: ActivityInput): ServerActivity {
   const running = processes.filter((p) => p.running);
   const count = (kind: ProcessKind) => running.filter((p) => p.kind === kind).length;
-  const agentsRunning = sessions.filter((s) => s.status === "running" || s.status === "starting").length;
+  const agentsRunning = sessions.filter((s) => s.background || s.status === "running" || s.status === "starting").length;
   const agentsAwaiting = sessions.filter((s) => s.status === "awaiting").length;
   const workspaceTasks = Math.max(workspaceLocks, count("setup") + count("archive"));
   const reasons = [
