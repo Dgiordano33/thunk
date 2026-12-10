@@ -525,7 +525,7 @@ test('four live agents reserve separate areas, then a queued ask starts when a s
   assert.equal(boardPresence(address).queued, 0);
 });
 
-test('a delegated canvas swarm uses the shared checkout, queues overflow, and leaves named reports', async t => {
+test('a delegated canvas swarm uses the shared checkout, queues overflow, leaves named reports and reports back to its delegator', async t => {
   const d = await dir(t), h = mockBoardSessions(t, d), projectId = h.project.id;
   const { boardTools } = require('../lib/board/tools.ts');
   const { boardPresence } = require('../lib/board/presence.ts');
@@ -534,7 +534,7 @@ test('a delegated canvas swarm uses the shared checkout, queues overflow, and le
   await h.sendBoard(projectId, { focus: [card.id] });
   const parent = h.sent[0].live;
   const tasks = ['Head', 'Face', 'Hoodie', 'Hands', 'Lighting'].map(title => ({
-    title, brief: `Review ${title}`, model: 'deepseek/deepseek-v4-pro', edit_repo: title === 'Hoodie',
+    title, brief: `Review ${title}`, model: 'deepseek/deepseek-v4-pro', ...(title === 'Lighting' ? {} : { edit_repo: title === 'Hoodie' }),
   }));
   const tool = boardTools(parent, h.agent.emit).find(tool => tool.name === 'canvas_delegate');
   const result = await tool.handler({ tasks });
@@ -545,6 +545,7 @@ test('a delegated canvas swarm uses the shared checkout, queues overflow, and le
     ['main', 'deepseek/deepseek-v4-pro', true],
     ['main', 'deepseek/deepseek-v4-pro', false],
   ]);
+  assert.deepEqual(h.started.slice(1).map(input => input.permissionMode), ['default', 'default', 'acceptEdits']);
   assert.match(h.sent[1].text, /Puppet baseline/);
   const roster = () => boardPresence(address);
   assert.deepEqual(roster().presence.slice(1).map(member => member.turn.ask), ['Head', 'Face', 'Hoodie']);
@@ -555,7 +556,31 @@ test('a delegated canvas swarm uses the shared checkout, queues overflow, and le
   assert.equal(roster().queued, 0);
   assert.match(h.sent.at(-1).text, /Review Lighting/);
   const { cards } = await store.snapshot(d);
-  assert.equal(cards.find(card => card.title === 'Head')?.markdown, 'Head render checked.');
+  const head = cards.find(card => card.title === 'Head');
+  assert.equal(head?.markdown, 'Head render checked.');
+  // Assignments may edit unless the delegator marks them read-only.
+  assert.equal(h.started.at(-1).origin.readOnly, false);
+  assert.equal(h.started.at(-1).permissionMode, 'acceptEdits');
+
+  const parentAgent = parent.meta.origin.agentId;
+  const runOf = title => h.sent.find(s => s.text.includes(`Review ${title}`)).live;
+  for (const title of ['Face', 'Hoodie', 'Hands']) {
+    assert.ok(!h.sent.some(s => /delegated canvas agents have finished/.test(s.text)), `no report before ${title} finishes`);
+    await h.finish(runOf(title), `${title} done.`);
+  }
+  await h.finish(runOf('Lighting'), 'Lighting done.');
+  for (let i = 0; i < 50 && !/have finished/.test(h.sent.at(-1).text); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  const report = h.sent.at(-1);
+  assert.equal(report.live.meta.origin.agentId, parentAgent);
+  assert.match(report.text, /Your delegated canvas agents have finished/);
+  assert.match(report.text, /- Head: finished, 1 card/);
+  assert.match(report.text, /- Lighting: finished, 1 card/);
+  assert.match(report.text, /Head render checked\./);
+  assert.equal(h.sent.filter(s => /have finished/.test(s.text)).length, 1);
+  // Let the report's dispatch bookkeeping land before the temp directory goes away.
+  await store.lock(d, async () => {});
+  await h.finish(report.live);
+  await store.lock(d, async () => {});
 });
 
 test('an SDK background task stays in the roster after the canvas turn and leaves when it exits', async t => {

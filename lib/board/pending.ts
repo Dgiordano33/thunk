@@ -9,7 +9,7 @@ export type FocusScope = {
     prompt?: string;
 };
 export type Scope = MentionScope | FocusScope;
-export type AskAgent = { agentId?: string; newAgent?: boolean; model?: string; allowRepoEdits?: boolean };
+export type AskAgent = { agentId?: string; newAgent?: boolean; model?: string; allowRepoEdits?: boolean; acceptEdits?: boolean };
 /** Per-turn image cap; matches lib/prompts/schema.ts. */
 export const MAX_IMAGES = 5;
 export const isFocus = (scope?: Scope): scope is FocusScope => !!scope && 'focus' in scope;
