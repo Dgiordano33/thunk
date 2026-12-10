@@ -19,7 +19,7 @@ import { agentWork } from './agent-work';
 import { reserveArea } from './areas';
 import { bounds } from './focus';
 import { boardKey, emitBoardEvent, type BoardAddress } from './events';
-import { activeBoardTurns, boardTurn, finishBoardTurn, setBoardQueue, startBoardTurn } from './presence';
+import { activeBoardTurns, boardHasBackgroundTasks, boardTurn, finishBoardTurn, setBoardQueue, startBoardTurn } from './presence';
 
 const LIMIT = 4;
 type AgentState = 'stopped' | 'idle' | 'busy';
@@ -39,7 +39,7 @@ export function pickCanvasAgent(agents: CanvasAgent[], status: (agent: CanvasAge
     return retire ? { agent: existing, retire } : { wait: true };
 }
 
-type Job = { scope?: Scope; options?: AskAgent };
+type Job = { scope?: Scope; options?: AskAgent; taskTitle?: string };
 const g = globalThis as typeof globalThis & {
     __thunkCanvasQueues?: Map<string, Job[]>;
     __thunkCanvasTurnWatchers?: WeakSet<LiveSession>;
@@ -50,7 +50,7 @@ const watched = (g.__thunkCanvasTurnWatchers ??= new WeakSet());
 function statusOf(address: BoardAddress, agent: CanvasAgent): AgentState {
     const live = getSession(agent.sessionId);
     if (!live || isTerminated(live) || live.driver.isClosed) return 'stopped';
-    if (live.meta.status === 'idle' && !boardTurn(address, live.id)) return 'idle';
+    if (live.meta.status === 'idle' && !boardTurn(address, live.id) && !boardHasBackgroundTasks(address, live.id)) return 'idle';
     return 'busy';
 }
 
@@ -132,17 +132,20 @@ function watch(live: LiveSession, address: BoardAddress, dir: string, agentId: s
             const run = boardTurn(address, live.id);
             if (!run) return;
             finishing = (async () => {
-                if (event.markdown.length <= 280) {
+                if (!event.markdown || !run.taskTitle && event.markdown.length <= 280) {
                     if (event.markdown) emitBoardEvent(address, { type: 'notice', message: event.markdown });
                     return;
                 }
                 const board = await readBoard(dir);
-                if (board.journal?.some(j => j.id === run.id)) return;
+                if (!run.taskTitle && board.journal?.some(j => j.id === run.id)) return;
                 const markdown = event.markdown.slice(0, MAX_CARD_TEXT);
                 const result = await agentWork(dir, address, live).write('Writing a response', out =>
-                    out.add({ title: 'Response', markdown, baselineMarkdown: markdown }));
+                    out.add({ title: run.taskTitle ?? 'Response', markdown, baselineMarkdown: markdown }));
                 for (const card of result.cards) emit(live, { type: 'board_op', boardId: address.boardId, op: { card } });
             })().catch(error => emitBoardEvent(address, { type: 'notice', message: String(error), error: true }));
+        }
+        if (event.type === 'background_task' && !event.description && live.meta.status === 'idle') {
+            void drainQueue(address, dir).catch(console.error);
         }
         if (event.type === 'status' && ['idle', 'closed', 'error'].includes(event.state)) {
             const run = boardTurn(address, live.id);
@@ -167,7 +170,7 @@ async function imageFor(dir: string, c: Card): Promise<PromptImage> {
 
 type SendResult = { sessionId?: string; sent: boolean; held: number; queued: number; wait?: boolean };
 
-async function sendNow(address: BoardAddress, dir: string, { scope, options }: Job): Promise<SendResult> {
+async function sendNow(address: BoardAddress, dir: string, { scope, options, taskTitle }: Job): Promise<SendResult> {
     const { projectId, boardId } = address;
     const state = await lock(dir, () => snapshot(dir));
     const text = isFocus(scope) ? scope.prompt?.trim() : undefined, ask = isFocus(scope);
@@ -175,7 +178,7 @@ async function sendNow(address: BoardAddress, dir: string, { scope, options }: J
         pickCanvasAgent(state.board.agents, a => statusOf(address, a), ask, options);
     const noWork = ({ cards, seen, tombstones }: ReturnType<typeof pendingOf>) => {
         const group = [...cards, ...seen];
-        return ask ? !group.length || !text && group.every(c => c.kind === 'doc' && !c.markdown.trim() && !openThreads(c))
+        return ask ? !taskTitle && (!group.length || !text && group.every(c => c.kind === 'doc' && !c.markdown.trim() && !openThreads(c)))
             : !cards.length && !tombstones.length;
     };
     const { agent, wait } = pick(state);
@@ -199,13 +202,13 @@ async function sendNow(address: BoardAddress, dir: string, { scope, options }: J
         const heldIds = new Set(held.map(c => c.id)), cards = pending.cards.filter(c => !heldIds.has(c.id));
         const selection = (ask ? group : cards).map(c => c.id);
         const area = reserveArea([...latest.cards, ...activeBoardTurns(address).map(t => t.area)], bounds(latest.cards, selection));
-        const askLabel = text || (ask ? `Ask about ${group.length} ${group.length === 1 ? 'object' : 'objects'}` : scope ? 'Canvas comment' : 'Send pending changes');
+        const askLabel = taskTitle || text || (ask ? `Ask about ${group.length} ${group.length === 1 ? 'object' : 'objects'}` : scope ? 'Canvas comment' : 'Send pending changes');
         const message = payload(latest, scope, { ...pending, cards }, area) + `\nImage directory: ${path.join(dir, 'assets')}`;
         // Validate the exact snapshot we will send before opening or retiring a session.
         if (retire) closeSession(retire.sessionId);
         const { live, agent: current } = await activateSession(address, dir, latest.board, workspace.id, agent, options ?? {}, plan);
         const id = crypto.randomUUID(), now = new Date().toISOString();
-        startBoardTurn(address, live, { id, ask: askLabel, area, selection: new Set(selection) });
+        startBoardTurn(address, live, { id, ask: askLabel, area, selection: new Set(selection), taskTitle });
         try {
             pushUserMessage(live, message, { images });
         } catch (error) {
@@ -271,8 +274,36 @@ function drainQueue(address: BoardAddress, dir: string) {
 }
 
 export async function sendBoard(projectId: string, scope?: Scope, boardId = 'main', options?: AskAgent) {
-    const { dir } = await boardFor(projectId, boardId), address = { projectId, boardId }, key = boardKey(address);
-    const job = { scope, options: isFocus(scope) ? options : undefined };
+    return enqueueBoardJob({ projectId, boardId }, { scope, options: isFocus(scope) ? options : undefined });
+}
+
+/** Dispatch through the same checkout, slot limit and roster as an Ask from the toolbar. */
+export async function delegateBoard(live: LiveSession, tasks: { title: string; brief: string; model?: string; edit_repo?: boolean }[]) {
+    const origin = live.meta.origin;
+    if (origin?.kind !== 'board') throw new Error('Only a canvas agent can delegate canvas work');
+    const address = { projectId: live.ctx.project.id, boardId: origin.boardId ?? 'main' };
+    const run = boardTurn(address, live.id);
+    if (!run || run.taskTitle) throw new Error('Only the agent handling the original canvas ask can delegate');
+    const focus = [...run.selection];
+    const results = [];
+    for (const task of tasks) {
+        try {
+            const result = await enqueueBoardJob(address, {
+                scope: { focus, prompt: task.brief },
+                options: { newAgent: true, model: task.model ?? live.meta.model, allowRepoEdits: !origin.readOnly && task.edit_repo },
+                taskTitle: task.title,
+            });
+            results.push({ title: task.title, status: result.sent ? 'working' : 'queued', sessionId: result.sent ? result.sessionId : undefined });
+        } catch (error) {
+            results.push({ title: task.title, status: 'failed', error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+    return results;
+}
+
+async function enqueueBoardJob(address: BoardAddress, job: Job) {
+    const { projectId, boardId } = address;
+    const { dir } = await boardFor(projectId, boardId), key = boardKey(address);
     return withFileLock(`board-send:${dir}`, async () => {
         const result = await sendNow(address, dir, job);
         if (!result.wait) return result;

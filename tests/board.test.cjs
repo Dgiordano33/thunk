@@ -525,6 +525,71 @@ test('four live agents reserve separate areas, then a queued ask starts when a s
   assert.equal(boardPresence(address).queued, 0);
 });
 
+test('a delegated canvas swarm uses the shared checkout, queues overflow, and leaves named reports', async t => {
+  const d = await dir(t), h = mockBoardSessions(t, d), projectId = h.project.id;
+  const { boardTools } = require('../lib/board/tools.ts');
+  const { boardPresence } = require('../lib/board/presence.ts');
+  const address = { projectId, boardId: 'main' };
+  const card = await store.addCard(d, { markdown: 'Puppet baseline' });
+  await h.sendBoard(projectId, { focus: [card.id] });
+  const parent = h.sent[0].live;
+  const tasks = ['Head', 'Face', 'Hoodie', 'Hands', 'Lighting'].map(title => ({
+    title, brief: `Review ${title}`, model: 'deepseek/deepseek-v4-pro', edit_repo: title === 'Hoodie',
+  }));
+  const tool = boardTools(parent, h.agent.emit).find(tool => tool.name === 'canvas_delegate');
+  const result = await tool.handler({ tasks });
+  assert.equal(result.isError, undefined, result.content[0].text);
+  assert.deepEqual(JSON.parse(result.content[0].text).map(task => task.status), ['working', 'working', 'working', 'queued', 'queued']);
+  assert.deepEqual(h.started.slice(1).map(input => [input.workspaceId, input.model, input.origin.readOnly]), [
+    ['main', 'deepseek/deepseek-v4-pro', true],
+    ['main', 'deepseek/deepseek-v4-pro', true],
+    ['main', 'deepseek/deepseek-v4-pro', false],
+  ]);
+  assert.match(h.sent[1].text, /Puppet baseline/);
+  const roster = () => boardPresence(address);
+  assert.deepEqual(roster().presence.slice(1).map(member => member.turn.ask), ['Head', 'Face', 'Hoodie']);
+  await assert.rejects(h.delegateBoard(h.sent[1].live, tasks), /original canvas ask/);
+  await h.finish(parent);
+  await h.finish(h.sent[1].live, 'Head render checked.');
+  for (let i = 0; i < 50 && roster().queued; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(roster().queued, 0);
+  assert.match(h.sent.at(-1).text, /Review Lighting/);
+  const { cards } = await store.snapshot(d);
+  assert.equal(cards.find(card => card.title === 'Head')?.markdown, 'Head render checked.');
+});
+
+test('an SDK background task stays in the roster after the canvas turn and leaves when it exits', async t => {
+  const d = await dir(t), h = mockBoardSessions(t, d), projectId = h.project.id;
+  const { boardPresence, presenceStatus } = require('../lib/board/presence.ts');
+  const address = { projectId, boardId: 'main' };
+  const card = await store.addCard(d, { markdown: 'Launch' });
+  await h.sendBoard(projectId, { focus: [card.id] });
+  const parent = h.sent[0].live;
+  const load = Module._load;
+  Module._load = function(request, ...rest) {
+    if (request === './session-registry' && rest[0]?.filename.endsWith('/agent/event-bridge.ts')) return h.agent;
+    return load.call(this, request, ...rest);
+  };
+  let handleMessage;
+  try {
+    delete require.cache[require.resolve('../lib/agent/event-bridge.ts')];
+    ({ handleMessage } = require('../lib/agent/event-bridge.ts'));
+  } finally {
+    delete require.cache[require.resolve('../lib/agent/event-bridge.ts')];
+    Module._load = load;
+  }
+  const start = { type: 'system', subtype: 'task_started', task_type: 'local_bash', is_backgrounded: true, task_id: 'swarm', description: 'Run DeepSeek swarm' };
+  handleMessage(parent, start);
+  handleMessage(parent, { ...start, task_id: 'watcher', ambient: true });
+  await h.finish(parent);
+  const active = () => boardPresence(address).presence.filter(m => m.state === 'working');
+  assert.deepEqual(active().map(m => m.actor.name), ['Run DeepSeek swarm']);
+  assert.equal(presenceStatus(projectId)[0].status, 'running');
+  handleMessage(parent, { type: 'system', subtype: 'task_notification', task_id: 'swarm', status: 'completed' });
+  assert.deepEqual(active(), []);
+  assert.equal(presenceStatus(projectId)[0].status, 'idle');
+});
+
 test('a rejected visual ask at capacity keeps the idle agent and its roster entry', async t => {
   const d = await dir(t), h = mockBoardSessions(t, d), p = h.project.id;
   const agents = await Promise.all(Array.from({ length: 4 }, () => h.ensureBoardSession(p, 'main', undefined, { newAgent: true })));

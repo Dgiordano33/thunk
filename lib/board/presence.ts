@@ -10,8 +10,8 @@ import { canvasStatus } from './status';
 import type { CanvasStatus, Presence, PresenceTarget } from './types';
 
 type Session = Pick<LiveSession, 'id' | 'meta' | 'ctx' | 'events' | 'pending' | 'turn' | 'subscribers'>;
-export type ActiveBoardTurn = { id: string; ask: string; area: Rect; selection: Set<string> };
-type Member = { presence: Presence; run?: ActiveBoardTurn; externalTurn?: string };
+export type ActiveBoardTurn = { id: string; ask: string; area: Rect; selection: Set<string>; taskTitle?: string };
+type Member = { presence: Presence; run?: ActiveBoardTurn; externalTurn?: string; tasks?: Map<string, Presence> };
 type Room = { address: BoardAddress; members: Map<string, Member>; nextColor: number; queued: number };
 const g = globalThis as typeof globalThis & {
     __thunkBoardPresence?: Map<string, Room>;
@@ -70,7 +70,7 @@ function update(r: Room, entry: Member, patch: Partial<Presence>) {
 
 export function boardPresence(address: BoardAddress) {
     const r = rooms.get(boardKey(address));
-    return { presence: [...(r?.members.values() ?? [])].map(m => m.presence), queued: r?.queued ?? 0 };
+    return { presence: [...(r?.members.values() ?? [])].flatMap(m => [m.presence, ...(m.tasks?.values() ?? [])]), queued: r?.queued ?? 0 };
 }
 
 export function presenceStatus(projectId: string): { boardId: string; status: CanvasStatus }[] {
@@ -80,7 +80,11 @@ export function presenceStatus(projectId: string): { boardId: string; status: Ca
 }
 
 function roomStatus(r: Room): CanvasStatus {
-    return canvasStatus([...r.members.values()].map(m => m.presence.state));
+    return canvasStatus([...r.members.values()].flatMap(m => m.tasks?.size ? [m.presence.state, 'working' as const] : [m.presence.state]));
+}
+
+export function boardHasBackgroundTasks(address: BoardAddress, sessionId: string) {
+    return !!rooms.get(boardKey(address))?.members.get(sessionId)?.tasks?.size;
 }
 
 export function activeCanvasStatuses(): import('@/lib/ambient/types').CanvasActivity[] {
@@ -161,9 +165,23 @@ export function observeBoardSession(live: Session, event: HarnessEventBody) {
         const entry = r.members.get(live.id);
         if (!entry) continue;
         const { requests, step, state } = entry.presence;
-        if (event.type === 'status') {
+        if (event.type === 'background_task') {
+            const id = `${live.id}/task/${event.taskId}`;
+            if (event.description) {
+                const presence: Presence = {
+                    actor: { ...entry.presence.actor, sessionId: id, name: event.description },
+                    background: true, state: 'working', color: entry.presence.color, step: 0, requests: [],
+                    doing: `Started by ${entry.presence.actor.name}`,
+                };
+                (entry.tasks ??= new Map()).set(id, presence);
+                emitBoardEvent(r.address, { type: 'presence', presence });
+            } else if (entry.tasks?.delete(id)) {
+                emitBoardEvent(r.address, { type: 'left', sessionId: id });
+            }
+        } else if (event.type === 'status') {
             if (event.state === 'closed' || event.state === 'error') {
                 r.members.delete(live.id);
+                for (const id of entry.tasks?.keys() ?? []) emitBoardEvent(r.address, { type: 'left', sessionId: id });
                 emitBoardEvent(r.address, { type: 'left', sessionId: live.id });
                 if (!r.members.size && !r.queued) rooms.delete(key);
             } else if (event.state === 'idle' && !entry.run) {

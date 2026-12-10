@@ -12,6 +12,19 @@ export function handleMessage(live: LiveSession, msg: SDKMessage) {
   if (usageError) emit(live, { type: "error", message: usageError });
   switch (msg.type) {
     case "system": {
+      if (msg.subtype === "task_started" && !msg.ambient && !msg.skip_transcript) {
+        const tool = live.events.findLast(e => e.type === "tool_use" && e.toolUseId === msg.tool_use_id);
+        const launchedInBackground = tool?.type === "tool_use" && tool.name === "Bash" &&
+          (tool.input as { run_in_background?: boolean } | null)?.run_in_background === true;
+        if (msg.subagent_type || msg.task_type === "local_agent" || msg.is_backgrounded || launchedInBackground) {
+          emit(live, { type: "background_task", taskId: msg.run_id ?? msg.task_id, description: msg.description.slice(0, 200) || "Background task" });
+        }
+        return;
+      }
+      if (msg.subtype === "task_notification") {
+        emit(live, { type: "background_task", taskId: msg.run_id ?? msg.task_id });
+        return;
+      }
       if (msg.subtype !== "init") return;
       const changed =
         live.meta.sdkSessionId !== msg.session_id ||

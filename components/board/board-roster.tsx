@@ -11,12 +11,12 @@ import type { Card } from '@/lib/board/types';
 export const AGENT_STATE = { working: 'Working', waiting: 'Needs you', done: 'Finished', idle: 'Idle' };
 export type AgentChoice = { id: string; name: string; model?: string; state: Presence['state']; sessionId: string };
 
-function AgentMark({ actor, state, color }: { actor: Actor; state: Presence['state']; color: number }) {
+function AgentMark({ actor, state, color, background }: { actor: Actor; state: Presence['state']; color: number; background?: true }) {
     const glyph = state === 'waiting' ? '!' : state === 'done' ? '✓' : '';
     const order = actor.name.match(/ (\d+)$/)?.[1];
     const initials = actor.role === 'canvas' ? order ? `C${order}` : ({ claude: 'CL', codex: 'CX', opencode: 'OM' } as const)[actor.provider] : actor.name[0];
     return <span className="board-agent-mark" data-state={state} style={agentPaint(color)} aria-hidden="true">
-        <BoardAvatar>{initials}</BoardAvatar>
+        <BoardAvatar>{background ? <CircleIcon className="size-3.5"/> : initials}</BoardAvatar>
         <span>{glyph}</span>
     </span>;
 }
@@ -30,6 +30,8 @@ export function BoardRoster({ members, agents, turns, cards, queued, following, 
     const recent = new Map<string, TurnSummary>();
     for (const turn of turns) recent.set(turn.actor.sessionId, turn);
     const ordered = [...members].sort((a, b) => a.color - b.color);
+    const avatars = ordered.filter(m => !m.background);
+    const backgroundCount = ordered.length - avatars.length;
     const idle = agents.filter(agent => !liveIds.has(agent.sessionId));
     const offBoard = [...recent.values()].filter(t => !liveIds.has(t.actor.sessionId) && !agentIds.has(t.actor.sessionId) && !t.undone);
     const action = (sessionId: string, active = false) => {
@@ -39,7 +41,7 @@ export function BoardRoster({ members, agents, turns, cards, queued, following, 
     };
 
     return <div className="board-panel board-roster">
-        {ordered.slice(0, 6).map(m => <BoardHoverCard key={m.actor.sessionId} trigger={<BoardButton variant="ghost" size="icon-sm" className="rounded-full"
+        {avatars.slice(0, 6).map(m => <BoardHoverCard key={m.actor.sessionId} trigger={<BoardButton variant="ghost" size="icon-sm" className="rounded-full"
             aria-label={`${m.actor.name}, ${AGENT_STATE[m.state]}`} onClick={() => follow(following === m.actor.sessionId ? null : m.actor.sessionId)}>
               <AgentMark actor={m.actor} state={m.state} color={m.color}/>
             </BoardButton>}>
@@ -58,8 +60,8 @@ export function BoardRoster({ members, agents, turns, cards, queued, following, 
             </details>)}
         </BoardPopover>}
         <BoardPopover title="Canvas agents" align="end" className="w-84 max-w-[calc(100vw-2rem)]" trigger={
-            <BoardButton variant="ghost" size={ordered.length ? 'icon-sm' : 'sm'} aria-label="Canvas agents">
-                {ordered.length ? <EllipsisIcon/> : <><UsersRoundIcon/>Agents</>}
+            <BoardButton variant="ghost" size={backgroundCount || !avatars.length ? 'sm' : 'icon-sm'} aria-label={backgroundCount ? `Canvas agents, ${backgroundCount} background tasks` : 'Canvas agents'}>
+                {backgroundCount ? <><UsersRoundIcon/><span className="tabular-nums">{backgroundCount}</span></> : avatars.length ? <EllipsisIcon/> : <><UsersRoundIcon/>Agents</>}
             </BoardButton>}>
             <div className="mb-2 flex items-center justify-between gap-2">
                 <strong>Canvas agents</strong>
@@ -70,14 +72,16 @@ export function BoardRoster({ members, agents, turns, cards, queued, following, 
             {ordered.map(m => {
                 const id = m.actor.sessionId, busy = m.state === 'working' || m.state === 'waiting';
                 return <div key={id} className="board-roster-row">
-                    <AgentMark actor={m.actor} state={m.state} color={m.color}/>
+                    <AgentMark actor={m.actor} state={m.state} color={m.color} background={m.background}/>
                     <div className="min-w-0">
-                        <p className="font-medium">{m.actor.name} <span className="text-xs font-normal text-muted-foreground">· {AGENT_STATE[m.state]}</span></p>
+                        <p className="break-words font-medium">{m.actor.name} <span className="text-xs font-normal text-muted-foreground">· {AGENT_STATE[m.state]}</span></p>
                         {m.turn && <p className="line-clamp-2 text-xs text-muted-foreground">{m.turn.ask}</p>}
+                        {m.background && <p className="text-xs text-muted-foreground">{m.doing}</p>}
+                        {busy && m.model && <p className="break-words text-xs text-muted-foreground">{m.model}</p>}
                     </div>
                     <div className="col-start-2 flex flex-wrap gap-1">
                         {(presenceRect(m, cards) || m.turn && busy || following === id) && <BoardButton variant="ghost" size="xs" onClick={() => follow(following === id ? null : id)}><CrosshairIcon/>{following === id ? 'Stop following' : 'Follow'}</BoardButton>}
-                        {busy && <BoardButton variant="ghost" size="xs" onClick={() => stop(id)}><SquareIcon/>Stop</BoardButton>}
+                        {busy && !m.background && <BoardButton variant="ghost" size="xs" onClick={() => stop(id)}><SquareIcon/>Stop</BoardButton>}
                         {m.href && <BoardButton variant="ghost" size="xs" render={<Link href={m.href}/>}>Open session<ArrowUpRightIcon/></BoardButton>}
                         {action(id, busy)}
                     </div>

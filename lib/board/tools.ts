@@ -22,12 +22,13 @@ const sourceCommand = z.string().min(1).max(4000);
 const SOURCE_HELP = 'When the rows come from a query or script you ran, pass it as source_command: a shell command, run from the project workspace directory, that prints the chart data as JSON on stdout (an array of row objects, or {"rows": [...]}; for stat, an array of stats). The user can then press Refresh to re-run it and swap in fresh rows without a turn; they confirm the command the first time. Only pass a command you have run and that printed exactly this shape.';
 const OBJECT_TOOLS = ['canvas_read', 'canvas_add_card', 'canvas_add_image', 'canvas_add_chart', 'canvas_edit_chart', 'canvas_edit_card',
     'canvas_add_group', 'canvas_add_diagram', 'canvas_add_section', 'canvas_connect', 'canvas_arrange'];
-export const BOARD_TOOL_NAMES = [...OBJECT_TOOLS, 'canvas_reply', 'canvas_comment'];
+export const BOARD_TOOL_NAMES = [...OBJECT_TOOLS, 'canvas_reply', 'canvas_comment', 'canvas_delegate'];
 export const CANVAS_TOOL_NAMES = ['canvas_list', 'canvas_create', ...OBJECT_TOOLS];
 
 const WHITEBOARD_PROMPT = `Use canvas_read to find object ids and connections. Put separate ideas in short text cards and prose in one document. Use canvas_add_group for a labeled group; use stickies when the selection uses them or the person asks for them. Use canvas_add_diagram for processes, canvas_add_chart for real data, and canvas_add_image for other graphics. Use canvas_connect to link objects. Put substantive work on the board and give a short final summary. The server handles placement. Give canvas_arrange groups of cards from the selection the person asked about; it moves those cards into sections. Preserve the person's edits and never edit legacy prompt chips. Rich document blocks use fenced thunk-block-v1 JSON. Preserve their node types, attributes, IDs and nested content, and keep JSON valid. Keep tables in their own text cards. Chart source_command can register a command you ran that produced the rows, so the person can refresh the chart later.`;
 export const boardPrompt = `${WHITEBOARD_PROMPT}
-You collaborate on this Canvas. A canvas_update identifies the selection or pending changes and the person's instruction. Use the selection as material for that instruction. Cards marked seen="true" are unchanged since you saw them; canvas_read with card_ids returns their full text. New objects land inside your reserved area. To relate new work to an existing card pass source_card_id. Use canvas_edit_card for requested edits and canvas_reply for pending threads. Drawings and marked images are attached as PNG and can be read by the paths from canvas_read. Use AskUserQuestion for blocking questions.`;
+You collaborate on this Canvas. A canvas_update identifies the selection or pending changes and the person's instruction. Use the selection as material for that instruction. Cards marked seen="true" are unchanged since you saw them; canvas_read with card_ids returns their full text. New objects land inside your reserved area. To relate new work to an existing card pass source_card_id. Use canvas_edit_card for requested edits and canvas_reply for pending threads. Drawings and marked images are attached as PNG and can be read by the paths from canvas_read. Use AskUserQuestion for blocking questions.
+When the person asks you to delegate or run a swarm, use canvas_delegate. It starts visible agents in this canvas's shared checkout and queues work past the concurrency limit. Use the requested model ID (for example deepseek/deepseek-v4-pro). Do not start agent CLIs through shell commands. Enable repository edits only for requested changes and give concurrent editing tasks distinct files. Each delegated agent reports back on the canvas. State which assignments started or queued, and report any launch failures.`;
 export const canvasPrompt = `# Canvas
 ${WHITEBOARD_PROMPT}
 When asked for a canvas or visual board, create it with canvas_create or find the requested canvas with canvas_list. Pass its canvas_id to every object tool. The project's main canvas has id "main". Canvas tools write Thunk data and are available in read-only sessions. Finish by naming the canvas and its path.`;
@@ -260,7 +261,20 @@ function objectTools(live: CanvasLive, resolve: (canvasId?: string) => Promise<{
 export function boardTools(live: LiveSession, emit: (live: LiveSession, body: HarnessEventBody) => void) {
     if (live.meta.origin?.kind !== 'board') return [];
     const boardId = live.meta.origin.boardId ?? 'main', dir = projectBoardsDir(live.ctx.project.dataKey, boardId);
-    return objectTools(live, async () => ({ boardId, dir }), false, emit);
+    return [
+        ...objectTools(live, async () => ({ boardId, dir }), false, emit),
+        tool('canvas_delegate', 'Delegate assignments to separately tracked agents in this canvas’s shared checkout. The agents post their results on the canvas. Only the original canvas ask can delegate.', {
+            tasks: z.array(z.strictObject({
+                title,
+                brief: z.string().trim().min(1).max(20_000),
+                model: z.string().trim().min(1).max(200).optional().describe('Optional model ID, e.g. deepseek/deepseek-v4-pro. Defaults to your model.'),
+                edit_repo: z.boolean().optional().describe('Allow repository edits when requested. Defaults to read-only. Assign distinct files to concurrent editors.'),
+            })).min(1).max(12),
+        }, async ({ tasks }) => {
+            const { delegateBoard } = await import('./session');
+            return JSON.stringify(await delegateBoard(live, tasks));
+        }),
+    ];
 }
 
 /** Everything except the canvas's own agents and the top-level routing chief. */
