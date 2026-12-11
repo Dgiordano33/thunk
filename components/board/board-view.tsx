@@ -10,7 +10,8 @@ import { agentName } from '@/lib/board/actors';
 import { flattenChart, flattenDrawing, flattenImage } from '@/lib/board/flatten.client';
 import { bounds, connectedIds, sidesOf } from '@/lib/board/focus';
 import { historyDiff, landedChanges, type BoardContent, type BoardDiff } from '@/lib/board/history';
-import { boxesOf, emptyPress, moveGroup, movePatches, positionsOf, resizePatch, sectionContents, selectable, selectionContents, type Point } from '@/lib/board/interaction';
+import { boxesOf, moveGroup, movePatches, positionsOf, resizePatch, sameIds, sectionContents, selectable, selectionContents, stackGroup, type Point } from '@/lib/board/interaction';
+import { threadOf } from '@/lib/board/thread';
 import { attachments, isFocus, isVisual, pendingOf, visualKey, type AskAgent, type Scope } from '@/lib/board/pending';
 import { extendDrawing } from '@/lib/board/drawing';
 import type { Board, BoardEvent, CanvasSession, Card, Snapshot } from '@/lib/board/types';
@@ -24,7 +25,7 @@ import { itemLabel, type CardAction, type ItemActions } from './board-item';
 import { BoardButton, BoardPopover } from './board-ui';
 import { ShareCanvas } from './share-canvas';
 import { BoardDock, BoardUndo, BoardZoom, type ToolSettings } from './board-dock';
-import { BoardAsk } from './board-ask';
+import { BoardAsk, BoardPending } from './board-ask';
 import { BoardRoster } from './board-roster';
 import { BoardSurface } from './board-surface';
 import { BoardInlineInput, useBoardHistory, useBoardPart, useBoardPrimitive } from './use-board-primitive';
@@ -60,6 +61,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
     const [tool, setTool] = useState<Tool>('write');
     const [settings, setSettings] = useState<ToolSettings>({ shape: 'rect', stickySize: 144 });
     const [commenting, setCommenting] = useState<{ id: string }>();
+    // `open` is the pending-changes popover shown with nothing selected; `key` hands the keyboard to the ask bar.
     const [ask, setAsk] = useState({ open: false, agent: false, key: 0 });
     const [following, follow] = useState<string | null>(null);
     const [dismissed, setDismissed] = useState(new Set<string>()), [animated, setAnimated] = useState(new Set<string>());
@@ -127,6 +129,10 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
     const members = Object.values(presence.members);
     const selection = useMemo(() => selectionContents(cards, selected), [cards, selected]);
     const box = bounds(cards, selection);
+    // One selected card answers for its whole thread, so the bar sits under the last reply and reads as the reply box.
+    const thread = useMemo(() => selected.length === 1 ? threadOf(cards, selected[0]) : [], [cards, selected]);
+    const askBox = selected.length === 1 ? bounds(cards, stackGroup(cards, selected[0])) : box;
+    const threadAgent = thread.findLast(c => c.reply?.agentId)?.reply?.agentId;
     const sectionCounts = useMemo(() => new Map(cards.filter(c => c.kind === 'section').map(c => [c.id, sectionContents(cards, c).length])), [cards]);
     const subjectCard = selected.length === 1 ? cards.find(c => c.id === selected[0]) : undefined;
     const subject = subjectCard ? itemLabel(subjectCard) : selection.length ? `${selection.length} objects` : 'pending changes';
@@ -222,8 +228,9 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
             if (!card) return;
             s.edit(id, resizePatch(card, box)); record();
         },
-        onTap: (at, event, id) => tap(at, event, id),
-        onEdit: id => startEdit(id),
+        onTap: (at, _event, id) => tap(at, id),
+        onEdit: (id, event) => startEdit(id, event),
+        onCreate: at => createDoc(at),
         onConnect: (source, target) => void editWire('POST', undefined, { source, target }),
         readText: id => {
             const s = useBoard.getState();
@@ -274,7 +281,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
         if (next !== 'connector') handle.api.connect.cancel();
         focusCanvas();
     };
-    const startEdit = (id: string, event?: PointerEvent) => {
+    const startEdit = (id: string, event?: { clientX: number; clientY: number }) => {
         const s = useBoard.getState(), card = s.cards.find(c => c.id === id);
         if (!card || card.prompt) return;
         if (card.kind === 'doc') {
@@ -290,7 +297,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
         install({ cards: [card] }); useBoard.getState().select([card.id]); record();
         return card;
     };
-    const tap = (at: Point, event: PointerEvent, id?: string) => {
+    const tap = (at: Point, id?: string) => {
         const s = useBoard.getState();
         setAsk(a => ({ ...a, open: false }));
         if (tool === 'hand' || tool === 'draw') return;
@@ -321,13 +328,10 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
             void create(body).then(card => { focusObject(card.id); if (tool === 'section') handle.api.inline.start(card.id); }).catch(fail);
             return;
         }
-        if (id) {
-            if (s.cards.find(c => c.id === id)?.kind === 'doc') startEdit(id, event);
-            return;
-        }
+        // A press selects. Writing starts with a double-click, Enter on a selected object, or the text tool.
+        if (id) return;
         focusCanvas();
-        if (emptyPress(s.selected.length > 0 || !!s.selectedEdge, event.shiftKey || event.metaKey || event.ctrlKey) === 'clear') s.select([]);
-        else createDoc(at);
+        if (s.selected.length || s.selectedEdge) s.select([]);
     };
     const draw = (points: Point[]) => {
         if (!points.length) return;
@@ -458,8 +462,16 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
                 form.append('file', blob, 'annotated.png'); form.append('key', visualKey(card));
                 await boardRequest(`${base}/cards/${card.id}/annotated`, 'PUT', form);
             }
-            const result = await boardRequest<{ sent: boolean; queued: number; held: number }>(`${base}/send`, 'POST', { scope, agent });
-            if (result.queued) toast('Ask queued', { description: 'It will start when an agent is available.' });
+            const chosen = useBoard.getState().selected;
+            const result = await boardRequest<{ sent: boolean; queued: number; held: number; reply?: Card }>(`${base}/send`, 'POST', { scope, agent });
+            if (result.reply && mounted.current && useBoard.getState().key === base) {
+                // The reply is already in the thread, waiting for its answer. One that hangs under the selection keeps the
+                // reply box below it; one that had to start beside the selection is selected, so the next message continues there.
+                absorb({ cards: [result.reply] }, true);
+                const now = useBoard.getState(), reply = now.cards.find(c => c.id === result.reply!.id);
+                if (reply && !reply.below && sameIds(now.selected, chosen)) now.select([reply.id]);
+                if (reply) handle.api.viewport.reveal(sidesOf({ ...reply, height: reply.height + 150 }), { padding: 84 });
+            } else if (result.queued) toast('Ask queued', { description: 'It will start when an agent is available.' });
             else if (!result.sent) toast('Nothing to send');
             else if (result.held) toast(`${result.held} more visual cards are pending`);
             if (result.sent || result.queued)
@@ -475,10 +487,17 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
             toast('Turn undone', { description: result.skipped ? `${result.skipped} ${result.skipped === 1 ? 'object was' : 'objects were'} changed later and kept.` : undefined });
         } catch (error) { fail(error); }
     };
+    /** Give the keyboard to the ask bar under the selection, or offer the pending changes when nothing is selected. */
     const openAsk = (agent = false) => {
-        if (box) handle.api.viewport.reveal(sidesOf({ ...box, height: box.height + 74 }), { padding: 84 });
+        if (askBox) handle.api.viewport.reveal(sidesOf({ ...askBox, height: askBox.height + 110 }), { padding: 84 });
         if (editing) endEdit(useBoard.getState().cards.find(c => c.id === editing.id)!);
-        setAsk(a => ({ open: true, agent, key: a.key + 1 }));
+        setAsk(a => ({ open: !useBoard.getState().selected.length, agent, key: a.key + 1 }));
+    };
+    /** Push the selection to an agent as it stands, or with a question about it. */
+    const sendSelection = (prompt?: string, agent?: AskAgent) => {
+        const ids = scopeCards();
+        if (ids.length) void send({ focus: ids, prompt }, agent);
+        else openAsk();
     };
     const getActions = (): ItemActions => ({
         remove: card => void remove(scopeCards(card)), duplicate: card => duplicate(scopeCards(card)), copy: copyMenu, stack: arrange,
@@ -490,7 +509,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
         editorKey: (card, command) => {
             if (command === 'stop') { endEdit(card); focusCanvas(); }
             else if (command === 'send') void send();
-            else openAsk();
+            else sendSelection();
         },
     });
     const latest = useRef<ItemActions>(getActions());
@@ -516,7 +535,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
         <BoardSurface base={base} handle={handle} tool={tool} choose={choose} space={space} drawingColor={settings.color} actions={actions}
             selection={selection} sectionCounts={sectionCounts} commenting={commenting} members={presence.members} playback={presence.playback}
             turns={turns} dismissed={dismissed} dismiss={dismiss} undoTurn={id => void undoTurn(id)} following={following} animated={animated}
-            fit={fit} ask={() => openAsk()} send={() => void send()} undo={direction => void history.step(direction)}
+            fit={fit} ask={() => openAsk()} push={() => sendSelection()} send={() => void send()} undo={direction => void history.step(direction)}
             remove={() => {
                 const s = useBoard.getState();
                 if (s.selectedEdge) void editWire('DELETE', s.selectedEdge);
@@ -524,8 +543,10 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
             }}
             removeEdge={id => void editWire('DELETE', id)} duplicate={() => duplicate(scopeCards())} copy={copyNative} paste={paste}
             upload={(files, at) => void upload(files, at)} draw={draw}>
-            <BoardAsk key={ask.key} anchor={box} ids={selection} subject={subject} open={ask.open} onOpen={open => setAsk(a => ({ ...a, open }))}
-                agents={agents} models={models} defaultModel={model} newAgent={ask.agent} pending={pending} quiet={!!editing && !ask.open} send={(s, a) => void send(s, a)}/>
+            {askBox && selection.length
+                ? <BoardAsk anchor={askBox} ids={selection} subject={subject} agents={agents} models={models} defaultModel={model} thread={thread.some(c => c.reply)} threadAgent={threadAgent}
+                    focus={ask} quiet={!!editing} send={sendSelection} leave={focusCanvas}/>
+                : <BoardPending open={ask.open} onOpen={open => setAsk(a => ({ ...a, open }))} pending={pending} send={() => void send()}/>}
         </BoardSurface>
         <div className="board-panel board-title">
             <LayoutDashboardIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>

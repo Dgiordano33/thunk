@@ -10,7 +10,7 @@ import { BoardButton, BoardMenu, BoardPopover, BoardShortcutHint, BoardToggle, B
 import { boardShortcuts, useBoardPart, type BoardHandle } from './use-board-primitive';
 
 export const boardTools = [
-    { tool: 'write', key: 'v', label: 'Select and write', icon: MousePointer2Icon },
+    { tool: 'write', key: 'v', label: 'Select', icon: MousePointer2Icon },
     { tool: 'hand', key: 'h', label: 'Hand', icon: HandIcon },
     { tool: 'text', key: 't', label: 'Text', icon: TypeIcon },
     { tool: 'sticky', key: 's', label: 'Sticky note', icon: StickyNoteIcon },
@@ -57,7 +57,7 @@ export function BoardDock({ tool, choose, pending, selected, ask, settings, setS
         </BoardPopover>}
         <span className="board-chrome-rule" aria-hidden="true"/>
         {/* With a selection, Ask sends only those objects, so the board-wide pending count would mislead. */}
-        <Hint label={selected ? 'Ask about the selection' : pending ? `Send ${pending} pending ${pending === 1 ? 'change' : 'changes'}` : 'Ask an agent'} shortcut="mod+enter">
+        <Hint label={selected ? 'Send the selection as the prompt' : pending ? `Send ${pending} pending ${pending === 1 ? 'change' : 'changes'}` : 'Ask an agent'} shortcut="mod+enter">
             <BoardButton size="sm" variant="default" className="board-ask-button" onClick={ask}>
                 <SparklesIcon aria-hidden="true"/>Ask{!selected && !!pending && <span className="board-pending-count" aria-label={`${pending} pending ${pending === 1 ? 'change' : 'changes'}`}>{pending}</span>}
             </BoardButton>

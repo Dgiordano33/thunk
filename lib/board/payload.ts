@@ -24,7 +24,7 @@ const areaNote = (area?: Rect) => area
 <work_area x="${area.x}" y="${area.y}" width="${area.width}" height="${area.height}">New objects are placed here by the canvas tools.</work_area>`
     : '';
 
-export function payload(state: Snapshot, scope?: Scope, pending: Pending = pendingOf(state.board, state.cards, scope), area?: Rect) {
+export function payload(state: Snapshot, scope?: Scope, pending: Pending = pendingOf(state.board, state.cards, scope), area?: Rect, threaded = false) {
     const { cards, board } = state;
     if (isFocus(scope)) {
         const group = [...pending.cards, ...pending.seen].sort(readingOrder);
@@ -41,7 +41,8 @@ ${media(c)}`
         const prompt = scope.prompt?.trim();
         return `<canvas_update mode="focus">${areaNote(area)}
 ${prompt ? `<instruction>${xml(prompt)}</instruction>` : 'The selection below is the person’s prompt.'}
-Cards marked seen="true" are unchanged since you saw them. Canvas tools place your work in the reserved area.
+Cards marked seen="true" are unchanged since you saw them. Canvas tools place your work in the reserved area.${threaded ? `
+Your final message is posted on the canvas as the reply under this selection, where the person can ask a follow-up. Answer there; do not also add it as a card.` : ''}
 ${content}
 <connections>${xml(JSON.stringify(connections))}</connections>
 </canvas_update>`;

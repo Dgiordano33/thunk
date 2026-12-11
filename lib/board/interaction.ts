@@ -11,10 +11,6 @@ export const selectable = (c: Pick<Card, 'prompt'>) => !c.prompt;
 export const fitsWidth = (c: Pick<Card, 'kind' | 'fixedWidth' | 'width' | 'prompt'>) =>
     c.kind === 'doc' && !c.prompt && !(c.fixedWidth ?? c.width !== 900);
 
-export function emptyPress(hasSelection: boolean, modified = false) {
-    return hasSelection || modified ? 'clear' : 'text';
-}
-
 export function positionsOf(cards: (Point & { id: string })[]): Record<string, Point> {
     return Object.fromEntries(cards.map(({ id, x, y }) => [id, { x, y }]));
 }

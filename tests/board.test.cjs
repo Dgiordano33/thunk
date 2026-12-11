@@ -185,7 +185,7 @@ test('dispatch stamps only the sent scope and preserves pending work on failure'
 
 test('selection expands a section by object centers and keeps unrelated neighbors out', () => {
   const { bounds, connectedIds } = require('../lib/board/focus.ts');
-  const { emptyPress, moveGroup, sectionContents, selectionContents } = require('../lib/board/interaction.ts');
+  const { moveGroup, sectionContents, selectionContents } = require('../lib/board/interaction.ts');
   const s = { id: 'section', x: 0, y: 0, width: 200, height: 180, kind: 'section' };
   const a = { id: 'a', x: 40, y: 40, width: 40, height: 30, kind: 'doc' };
   const b = { ...a, id: 'b', x: 190, y: 130 };
@@ -197,9 +197,6 @@ test('selection expands a section by object centers and keeps unrelated neighbor
   assert.deepEqual(moveGroup(cards, ['section'], 'section'), ['section', 'a', 'legacy']);
   assert.deepEqual(bounds(cards, ['a']), { x: 40, y: 40, width: 40, height: 30 });
   assert.deepEqual(connectedIds([{ source: 'a', target: 'b' }, { source: 'b', target: 'section' }], ['a']), ['a', 'b', 'section']);
-  assert.equal(emptyPress(false), 'text');
-  assert.equal(emptyPress(true), 'clear');
-  assert.equal(emptyPress(false, true), 'clear');
 });
 
 test('extendDrawing grows the bbox and keeps existing strokes in place',()=>{
@@ -508,7 +505,10 @@ test('four live agents reserve separate areas, then a queued ask starts when a s
   const { overlaps } = require('../lib/board/focus.ts');
   const { readOnlySession } = require('../lib/workers/prompt.ts');
   const address = { projectId, boardId: 'main' }, card = await store.addCard(d, { markdown: 'Launch' });
-  const results = await Promise.all(Array.from({ length: 5 }, (_, i) =>
+  // Asks about one card share a thread and its agent, so each parallel ask gets a card of its own.
+  const asked = [card];
+  for (let i = 1; i < 5; i++) asked.push(await store.addCard(d, { markdown: `Launch ${i}`, x: 0, y: i * 2000 }));
+  const results = await Promise.all(asked.map((card, i) =>
     h.sendBoard(projectId, { focus: [card.id], prompt: `Ask ${i}` }, 'main', i === 2 ? { allowRepoEdits: true } : undefined)));
   assert.equal(results.filter(r => r.sent).length, 4);
   assert.equal(results.at(-1).queued, 1);
@@ -636,23 +636,78 @@ test('a rejected visual ask at capacity keeps the idle agent and its roster entr
   assert.equal(h.lives.has(agents.at(-1).live.id), false);
 });
 
-test('a long final reply with no board write lands in the reserved area', async t => {
-  const d = await dir(t), h = mockBoardSessions(t, d), p = h.project.id;
-  const { activeBoardTurns } = require('../lib/board/presence.ts');
-  const { contains } = require('../lib/board/focus.ts');
-  const doc = await store.addCard(d, { markdown: 'Make a plan' });
-  await h.sendBoard(p, { focus: [doc.id] });
-  const [turn] = activeBoardTurns({ projectId: p, boardId: 'main' });
-  const response = 'Here is the plan. '.repeat(23);
-  await h.finish(h.sent[0].live, response.trim());
-  let card;
-  for (let i = 0; i < 50 && !card; i++) {
-    card = (await store.snapshot(d)).cards.find(c => c.turn === turn.id);
-    if (!card) await new Promise(resolve => setTimeout(resolve, 10));
+// Reads wait for the board lock, so a card is never seen ahead of the board file committed with it.
+const settled = d => store.lock(d, () => store.snapshot(d));
+const replyWhen = async (d, id, done) => {
+  for (let i = 0; i < 200; i++) {
+    const card = (await settled(d)).cards.find(c => c.id === id);
+    if (card && done(card)) return card;
+    await new Promise(resolve => setTimeout(resolve, 10));
   }
-  assert.equal(card?.markdown, response.trim());
-  assert.equal(card?.by.role, 'canvas');
-  assert.ok(contains(turn.area, card));
+  return (await settled(d)).cards.find(c => c.id === id);
+};
+const replyText = (d, id, text) => replyWhen(d, id, card => card.markdown === text);
+
+test('an ask is answered in a thread under the selection, and a follow-up continues it with the same agent', async t => {
+  const d = await dir(t), h = mockBoardSessions(t, d), p = h.project.id;
+  const { GAP } = require('../lib/board/placement.ts');
+  const doc = await store.addCard(d, { markdown: 'Make a plan', x: 100, y: 100 });
+  const first = await h.sendBoard(p, { focus: [doc.id], prompt: 'What are the risks?' });
+  // The reply is in the thread before the agent answers, carrying the question.
+  assert.deepEqual([first.reply.below, first.reply.x, first.reply.y, first.reply.markdown], [doc.id, doc.x, doc.y + doc.height + GAP, '']);
+  assert.equal(first.reply.reply.ask, 'What are the risks?');
+  assert.equal(first.reply.by.role, 'canvas');
+  assert.match(h.sent[0].text, /posted on the canvas as the reply/);
+  // Short answers used to be a passing notice; in a thread they are part of the conversation.
+  await h.finish(h.sent[0].live, 'Two: scope and time.');
+  const answered = await replyText(d, first.reply.id, 'Two: scope and time.');
+  assert.equal(answered.markdown, 'Two: scope and time.');
+  assert.equal(pendingOf(await store.readBoard(d), [answered]).cards.length, 0);
+  assert.equal((await settled(d)).cards.length, 2);
+
+  // Asking about the first card again continues the same thread, below the last reply.
+  const second = await h.sendBoard(p, { focus: [doc.id], prompt: 'Which is worse?' });
+  assert.equal(second.reply.below, first.reply.id);
+  assert.equal(second.reply.width, first.reply.width);
+  assert.equal(h.sent[1].live, h.sent[0].live);
+  assert.match(h.sent[1].text, new RegExp(`id="${first.reply.id}"[^>]*seen="true"`));
+
+  // A follow-up while the thread's agent is busy waits its turn, visibly, and deleting its card cancels it.
+  const third = await h.sendBoard(p, { focus: [second.reply.id], prompt: 'And after that?' });
+  const fourth = await h.sendBoard(p, { focus: [second.reply.id], prompt: 'Never mind' });
+  assert.deepEqual([third.sent, third.queued, third.reply.below, third.reply.reply.ask], [false, 1, second.reply.id, 'And after that?']);
+  assert.equal(fourth.reply.below, third.reply.id);
+  assert.equal(h.started.length, 1);
+  const state = await settled(d);
+  await store.commitChanges(d, state, { cards: [{ id: fourth.reply.id, before: state.cards.find(c => c.id === fourth.reply.id), after: null }], edges: [] });
+  await h.finish(h.sent[1].live, 'Scope.');
+  const running = await replyWhen(d, third.reply.id, card => !!card.turn);
+  assert.ok(running.turn && running.reply.agentId);
+  assert.equal(h.sent.length, 3);
+  assert.match(h.sent[2].text, /And after that\?/);
+  await h.finish(h.sent[2].live, 'Then time.');
+  assert.equal((await replyText(d, third.reply.id, 'Then time.')).markdown, 'Then time.');
+  assert.equal(h.sent.length, 3);
+
+  // Undo turn removes the reply with the rest of the turn.
+  const { turnUndo } = require('../lib/board/turns.ts');
+  const after = await settled(d), journal = after.board.journal.find(j => j.id === running.turn);
+  assert.deepEqual(turnUndo({ cards: after.cards, edges: [] }, journal).diff.cards.map(c => [c.id, c.after]), [[third.reply.id, null]]);
+});
+
+test('a reply starts beside the selection when the space under it is taken, and a group gets its own', () => {
+  const { replySpot, threadOf } = require('../lib/board/thread.ts');
+  const card = (id, x, y, more = {}) => ({ id, x, y, width: 300, height: 100, kind: 'doc', ...more });
+  const cards = [card('a', 0, 0), card('blocker', 0, 160), card('b', 2000, 0), card('r1', 2000, 148, { below: 'b', reply: { agentId: 'one' }, width: 420 }),
+    card('r2', 2000, 296, { below: 'r1', reply: {}, width: 420 })];
+  const beside = replySpot(cards, ['a']);
+  assert.equal(beside.below, undefined);
+  assert.ok(beside.x >= 300);
+  assert.deepEqual(threadOf(cards, 'r1').map(c => c.id), ['b', 'r1', 'r2']);
+  assert.deepEqual(replySpot(cards, ['r1']), { x: 2000, y: 444, width: 420, below: 'r2', agentId: 'one', thread: ['b', 'r1', 'r2'] });
+  const group = replySpot(cards, ['a', 'b']);
+  assert.deepEqual([group.below, group.thread], [undefined, []]);
+  assert.equal(replySpot(cards, ['missing']), null);
 });
 
 test('whiteboard tools lay out objects, restrict moves, relabel edges and journal the turn', async t => {

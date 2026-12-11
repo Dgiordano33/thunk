@@ -68,6 +68,7 @@ const cardSchema = z.object({
     baselineMarkdown: markdown, contentJson: contentJson.optional(), comments, strokes,
     author: z.enum(['user', 'agent']), by: actor.optional(), turn: id.optional(),
     sentAt: z.string().nullable(), below: id.nullable().optional(), prompt: z.boolean().optional(),
+    reply: z.object({ ask: z.string().max(20000).optional(), agentId: id.optional() }).strict().optional(),
     asset: z.string().regex(/^[a-zA-Z0-9_-]+\.(png|jpg|gif|webp|svg)$/).optional(), mime: z.string().startsWith('image/').optional(),
     chart: chartSchema.optional(), baselineChart: chartSchema.optional(),
     chartSource: z.object({ command: z.string().max(4000) }).optional(),

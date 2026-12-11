@@ -76,6 +76,27 @@ test('SDK distinguishes a text click from dragging and moves the selected group'
   assert.deepEqual(selected.at(-1), ['a']);
 });
 
+test('a click selects, and only a double-click writes or starts a text card', async t => {
+  const tapped = [], edited = [], created = [];
+  let tool = 'write';
+  const view = mountBoard(t, {
+    tool: () => tool, onTap: (_, _event, id) => tapped.push(id ?? 'canvas'),
+    onEdit: (id, event) => edited.push([id, event.clientX]), onCreate: at => created.push(at),
+  });
+  const double = (el, x, y) => el.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, clientX: x, clientY: y }));
+  await view.click(view.part('card', 'a'));
+  await view.click(view.part('world'));
+  assert.deepEqual([tapped, edited, created], [['a', 'canvas'], [], []]);
+  double(view.part('card', 'a'), 70, 60);
+  double(view.part('card', 'chip'), 460, 70);
+  double(view.part('world'), 300, 400);
+  assert.deepEqual([edited, created], [[['a', 70]], [{ x: 300, y: 400 }]]);
+  // A tool that places its own object on a click does not also start a text card.
+  tool = 'sticky';
+  double(view.part('world'), 300, 400);
+  assert.equal(created.length, 1);
+});
+
 test('SDK lasso selects touched cards and leaves prompt chips out', async t => {
   const selected = [], touched = [];
   const view = mountBoard(t, { onSelectedChange: ids => selected.push(ids), onTap: () => touched.push('tap') });
