@@ -16,7 +16,7 @@ const AUTO = '@auto', NEW = '@new';
  * The bar under a selection. Send pushes the selection to an agent as the prompt; typing first asks a question
  * about it. Under a thread it is the reply box.
  */
-export function BoardAsk({ anchor, ids, subject, agents, models, defaultModel, thread, threadAgent, focus, quiet, send, leave }: {
+export function BoardAsk({ anchor, ids, subject, agents, models, defaultModel, thread, threadAgent, focus, quiet, send, leave, onExport }: {
     anchor: Rect; ids: string[]; subject: string; agents: AgentChoice[]; models: ModelOption[]; defaultModel: string;
     /** The selection already has replies under it, so this continues that conversation. */
     thread: boolean;
@@ -27,6 +27,7 @@ export function BoardAsk({ anchor, ids, subject, agents, models, defaultModel, t
     quiet: boolean;
     send: (prompt: string | undefined, agent: AskAgent) => void;
     leave: () => void;
+    onExport: () => void;
 }) {
     const [instruction, setInstruction] = useState('');
     const [selection, select] = useState(AUTO), [model, setModel] = useState(defaultModel), [allowRepoEdits, setAllow] = useState(false);
@@ -79,6 +80,7 @@ export function BoardAsk({ anchor, ids, subject, agents, models, defaultModel, t
                         Allow repository edits for this ask
                     </label>
                 </BoardPopover>
+                <BoardButton type="button" size="xs" variant="ghost" onClick={onExport}>Export…</BoardButton>
                 {thread
                     ? <BoardButton size="xs" type="submit" disabled={!question} aria-label="Send reply">Reply<ArrowUpIcon/></BoardButton>
                     : <Hint label={question ? 'Ask this about the selection' : 'Send the selection as the prompt'} shortcut={question ? 'enter' : 'mod+enter'}>
