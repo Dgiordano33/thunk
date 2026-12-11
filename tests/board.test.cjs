@@ -893,3 +893,55 @@ test('shared canvas lets the lease holder undo their own text save', async t => 
     await act({ type: 'undo', operation: saved });
     assert.equal((await sharedSnapshot(d)).cards[0].markdown, '');
 });
+
+test('canvas PRs publish only reviewed objects and files, preserving the shared index', async t => {
+  const root = await dir(t), repo = path.join(root, 'repo'), remote = path.join(root, 'origin.git');
+  const { execFileSync } = require('node:child_process');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  await fs.mkdir(repo);
+  git('init', '-b', 'main');
+  git('config', 'user.email', 'test@example.org');
+  git('config', 'user.name', 'Canvas test');
+  git('commit', '--allow-empty', '-m', 'Base');
+  git('init', '--bare', remote);
+  git('remote', 'add', 'origin', remote);
+  git('push', 'origin', 'main');
+  await fs.writeFile(path.join(repo, 'unrelated.txt'), 'private');
+  git('add', 'unrelated.txt');
+  await fs.writeFile(path.join(repo, 'included.txt'), 'ready');
+  const index = git('write-tree');
+  const card = await store.addCard(root, { title: 'Focus', markdown: 'Selected text' });
+  await store.addCard(root, { title: 'Other', markdown: 'Other text' });
+  await store.saveBoard(root, { ...await store.readBoard(root), workspaceId: 'workspace' });
+  const project = { repos: [{ id: 'repo', kind: 'repo', path: repo, defaultBranch: 'main' }] };
+  const load = Module._load;
+  Module._load = function(request, ...rest) {
+    if (request === './service') return { boardFor: async () => ({ project, dir: root }) };
+    if (request === '@/lib/db/repo/workspaces') return { getWorkspace: async () => ({ projectId: 'project', status: 'active', repos: [{ repoId: 'repo', cwd: repo }] }) };
+    if (request === '@/lib/agent') return {};
+    return load.call(this, request, ...rest);
+  };
+  let route;
+  try { route = require('../lib/board/export-pr.ts'); } finally { Module._load = load; }
+  const post = data => route.POST(new Request('http://localhost', { method: 'POST', body: JSON.stringify(data) }), { params: Promise.resolve({ id: 'project', boardId: 'main' }) });
+  const focus = { ids: [card.id], files: ['included.txt'] };
+  const preview = await (await post(focus)).json();
+  assert.match(preview.diff, /Selected text/);
+  assert.match(preview.diff, /included.txt/);
+  assert.doesNotMatch(preview.diff, /Other text|unrelated.txt/);
+  assert.match((await (await post({ ids: null })).json()).diff, /Other text/);
+  await fs.writeFile(path.join(repo, 'included.txt'), 'changed');
+  assert.equal((await post({ ...focus, reviewed: preview.reviewed })).status, 409);
+  await fs.writeFile(path.join(repo, 'included.txt'), 'ready');
+  const oldPath = process.env.PATH;
+  await fs.writeFile(path.join(root, 'gh'), '#!/bin/sh\nif [ "$2" = create ]; then echo https://example.org/pull/1; fi\n', { mode: 0o755 });
+  process.env.PATH = root + path.delimiter + oldPath;
+  t.after(() => { process.env.PATH = oldPath; });
+  assert.equal((await (await post({ ...focus, reviewed: preview.reviewed })).json()).url, 'https://example.org/pull/1');
+  const branch = 'thunk/canvas-' + preview.reviewed.slice(0, 20);
+  const committed = git('--git-dir', remote, 'ls-tree', '-r', '--name-only', branch);
+  assert.match(committed, /included.txt/);
+  assert.doesNotMatch(committed, /unrelated.txt/);
+  assert.equal(git('write-tree'), index);
+  assert.equal(git('branch', '--show-current'), 'main');
+});
