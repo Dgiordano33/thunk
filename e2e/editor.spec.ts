@@ -6,7 +6,7 @@ test('rich document editing survives reload and supports slash, table, toggle an
   const [c] = seed(board, [{ x: 40, y: 50, width: 900, title: 'Editing', markdown: 'Pricing overview' }]);
   const { errors } = await openCanvas(page, board, 1);
   const root = card(page, c.id);
-  await root.click({ position: { x: 30, y: 14 } });
+  await root.dblclick({ position: { x: 30, y: 14 } });
   await expect(root.locator('.tiptap')).toBeFocused();
   await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.type('/table');
   await expect(page.getByRole('listbox', { name: 'Insert block' })).toBeVisible();
@@ -20,7 +20,7 @@ test('rich document editing survives reload and supports slash, table, toggle an
   await page.getByRole('menuitem', { name: 'Move up', exact: true }).click();
   await expect.poll(async () => (await (await request.get(board.api)).json()).cards.find((x: {id:string}) => x.id === c.id).markdown, { timeout: 30000 }).toMatch(/^\| Hobby /m);
   await page.reload(); await expect(card(page, c.id).locator('table')).toContainText('Hobby');
-  await card(page, c.id).click({ position: { x: 30, y: 14 } });
+  await card(page, c.id).dblclick({ position: { x: 30, y: 14 } });
   await expect(card(page, c.id).locator('.tiptap')).toBeFocused();
   await card(page, c.id).locator('.tiptap > p').last().click();
   await card(page, c.id).getByRole('button', { name: 'Insert / Turn into', exact: true }).click();
@@ -42,7 +42,7 @@ for (const look of ['vanilla', 'space']) test(`${look}: colors, callouts, media,
   const [c] = seed(board, [{ x: 30, y: 30, width: 850, title: 'Rich content', markdown: '# Overview\n\nColor me' }]);
   const { errors } = await openCanvas(page, board, 1);
   const root = card(page, c.id);
-  await root.click({ position: { x: 30, y: 14 } });
+  await root.dblclick({ position: { x: 30, y: 14 } });
   await expect(root.locator('.tiptap')).toBeFocused();
   await root.locator('.tiptap > p').last().click({ position: { x: 25, y: 12 } }); await page.keyboard.press('Home'); await page.keyboard.press('Shift+End');
   await root.getByRole('button', { name: 'Format', exact: true }).click();

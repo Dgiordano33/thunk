@@ -49,6 +49,9 @@ export function BoardPresence({ members, cards, playback, turns, dismissed, dism
             const saved = turns.find(t => t.id === id);
             const complete = m.state === 'done';
             if (complete && (!saved || saved.undone)) return null;
+            // An answer lives in its thread. The work area only shows once the turn has put something else on the board.
+            const made = cards.filter(c => c.turn === id);
+            if (made.some(c => c.reply) && made.every(c => c.reply)) return null;
             return <div key={id} className="board-area" style={boxStyle(area, m.color)}>
                 <div className="board-area-tab"><span className="board-unzoom">
                     <span className="board-area-label" title={ask}><SparklesIcon/><strong>{m.actor.name}</strong><span>{ask}</span></span>

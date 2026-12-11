@@ -8,18 +8,21 @@ import { getSessionRow } from '@/lib/db/repo/sessions';
 import { ensureBoardWorkspace } from './workspace';
 import { withFileLock } from '@/lib/notes/file-write';
 import { boardFor } from './service';
-import { assetBytes, boardSnapshot, commitChanges, lock, readBoard, saveBoard, snapshot, type BoardRecord } from './store';
+import { assetBytes, boardSnapshot, commitChanges, lock, newCard, readBoard, saveBoard, snapshot, type BoardRecord } from './store';
 import { MAX_IMAGES, attachments, contentHash, isFocus, openThreads, pendingOf, visualKey, type AskAgent, type Scope } from './pending';
 import { MAX_CARD_TEXT, type CanvasAgent, type Card } from './types';
 import { HttpError } from '@/lib/api/errors';
 import { payload } from './payload';
 import type { PromptImage } from '@/lib/prompts/schema';
-import { agentName } from './actors';
+import { actorOf, agentName } from './actors';
+import { replySpot } from './thread';
+import { recordTurn } from './turns';
+import type { Change } from './history';
 import { agentWork } from './agent-work';
 import { reserveArea } from './areas';
 import { bounds } from './focus';
 import { boardKey, emitBoardEvent, type BoardAddress } from './events';
-import { activeBoardTurns, boardHasBackgroundTasks, boardTurn, finishBoardTurn, setBoardQueue, startBoardTurn } from './presence';
+import { activeBoardTurns, activeJournalIds, boardHasBackgroundTasks, boardTurn, finishBoardTurn, setBoardQueue, startBoardTurn } from './presence';
 
 const LIMIT = 4;
 type AgentState = 'stopped' | 'idle' | 'busy';
@@ -39,7 +42,46 @@ export function pickCanvasAgent(agents: CanvasAgent[], status: (agent: CanvasAge
     return retire ? { agent: existing, retire } : { wait: true };
 }
 
-type Job = { scope?: Scope; options?: AskAgent; taskTitle?: string; batch?: string };
+/** `label` is what the thread shows as the question when the prompt itself is not meant for the person. */
+type Job = { scope?: Scope; options?: AskAgent; taskTitle?: string; batch?: string; label?: string; /** The reply card already waiting in the thread for a queued ask. */ reply?: string };
+type Stored = Awaited<ReturnType<typeof snapshot>>;
+
+/** An ask is answered in a thread: its reply hangs under the selection, and a follow-up carries the thread back to the agent that wrote it. */
+function threadPlan(job: Job, { cards, board }: Stored) {
+    const spot = isFocus(job.scope) && !job.taskTitle ? replySpot(cards, job.scope.focus) : null;
+    const same = spot?.agentId && !job.options?.agentId && !job.options?.newAgent && board.agents.some(a => a.id === spot.agentId);
+    return {
+        spot,
+        scope: spot?.thread.length && isFocus(job.scope)
+            ? { ...job.scope, focus: [...new Set([...job.scope.focus, ...spot.thread])].filter(id => id !== job.reply) } : job.scope,
+        options: same ? { ...job.options, agentId: spot.agentId } : job.options,
+    };
+}
+const asked = (job: Job) => (job.label ?? (isFocus(job.scope) ? job.scope.prompt?.trim() : undefined))?.slice(0, 4000);
+
+/** A queued ask shows in its thread straight away; the agent fills the same card when its turn starts. Deleting it cancels the ask. */
+async function holdReply(address: BoardAddress, dir: string, job: Job) {
+    return lock(dir, async () => {
+        const state = await snapshot(dir), { spot } = threadPlan(job, state), ask = asked(job);
+        if (!spot) return undefined;
+        const card = newCard({
+            author: 'agent', title: 'Response', x: spot.x, y: spot.y, width: spot.width,
+            ...(spot.below ? { below: spot.below } : {}), reply: ask ? { ask } : {},
+        });
+        const saved = await commitChanges(dir, state, { cards: [{ id: card.id, before: null, after: card }], edges: [] });
+        emitBoardEvent(address, { type: 'card', cards: saved.cards, board: { rev: saved.board.rev } });
+        return saved.cards[0];
+    });
+}
+async function dropReply(address: BoardAddress, dir: string, id?: string) {
+    if (!id) return;
+    await lock(dir, async () => {
+        const state = await snapshot(dir), card = state.cards.find(c => c.id === id);
+        if (!card || card.markdown) return;
+        const saved = await commitChanges(dir, state, { cards: [{ id, before: card, after: null }], edges: [] });
+        emitBoardEvent(address, { type: 'card', cards: [], deleted: [id], board: { rev: saved.board.rev } });
+    }).catch(console.error);
+}
 type TaskResult = { title: string; ok: boolean; cardIds: string[]; error?: string };
 /** One canvas_delegate call. When every assignment settles, the delegating agent gets a follow-up ask with the results. */
 type Batch = { address: BoardAddress; parentAgentId: string; ask: string; focus: string[]; total: number; results: TaskResult[] };
@@ -137,6 +179,18 @@ function watch(live: LiveSession, address: BoardAddress, dir: string, agentId: s
             const run = boardTurn(address, live.id);
             if (!run) return;
             finishing = (async () => {
+                // An ask's answer fills the reply card that has been waiting in its thread since the send.
+                if (run.reply && event.markdown) {
+                    const markdown = event.markdown.slice(0, MAX_CARD_TEXT), replyId = run.reply;
+                    const result = await agentWork(dir, address, live).write('Writing a reply', out => {
+                        const waiting = out.cards().find(c => c.id === replyId);
+                        if (waiting) out.edit({ ...out.get(replyId), markdown, baselineMarkdown: markdown });
+                        else out.add({ title: 'Response', markdown, baselineMarkdown: markdown });
+                    });
+                    for (const card of result.cards) emit(live, { type: 'board_op', boardId: address.boardId, op: { card } });
+                    return;
+                }
+                if (run.reply) return;
                 if (!event.markdown || !run.taskTitle && event.markdown.length <= 280) {
                     if (event.markdown) emitBoardEvent(address, { type: 'notice', message: event.markdown });
                     return;
@@ -181,13 +235,14 @@ async function imageFor(dir: string, c: Card): Promise<PromptImage> {
     return { type: 'file', filename: c.asset ?? `${c.id}.png`, mediaType: mime, url: `data:${mime};base64,${bytes.toString('base64')}` };
 }
 
-type SendResult = { sessionId?: string; sent: boolean; held: number; queued: number; wait?: boolean };
+type SendResult = { sessionId?: string; sent: boolean; held: number; queued: number; wait?: boolean; reply?: Card; /** The person deleted the queued reply card. */ canceled?: boolean };
 
-async function sendNow(address: BoardAddress, dir: string, { scope, options, taskTitle, batch }: Job): Promise<SendResult> {
-    const { projectId, boardId } = address;
+async function sendNow(address: BoardAddress, dir: string, job: Job): Promise<SendResult> {
+    const { projectId, boardId } = address, { taskTitle, batch, label } = job;
     const state = await lock(dir, () => snapshot(dir));
-    const text = isFocus(scope) ? scope.prompt?.trim() : undefined, ask = isFocus(scope);
-    const pick = (state: Awaited<ReturnType<typeof snapshot>>) =>
+    const text = isFocus(job.scope) ? job.scope.prompt?.trim() : undefined, ask = isFocus(job.scope);
+    let { scope, options } = threadPlan(job, state);
+    const pick = (state: Stored) =>
         pickCanvasAgent(state.board.agents, a => statusOf(address, a), ask, options);
     const noWork = ({ cards, seen, tombstones }: ReturnType<typeof pendingOf>) => {
         const group = [...cards, ...seen];
@@ -201,7 +256,10 @@ async function sendNow(address: BoardAddress, dir: string, { scope, options, tas
 
     const workspace = await ensureBoardWorkspace(projectId, boardId);
     return lock(dir, async () => {
-        const latest = await snapshot(dir);
+        const latest = await snapshot(dir), planned = threadPlan(job, latest), { spot } = planned;
+        ({ scope, options } = planned);
+        const waiting = job.reply ? latest.cards.find(c => c.id === job.reply) : undefined;
+        if (job.reply && !waiting) return { ...idle, canceled: true };
         const { agent, retire, wait } = pick(latest);
         const result = { ...idle, sessionId: agent?.sessionId };
         if (wait) return { ...result, wait: !noWork(pendingOf(latest.board, latest.cards, scope)) };
@@ -215,13 +273,18 @@ async function sendNow(address: BoardAddress, dir: string, { scope, options, tas
         const heldIds = new Set(held.map(c => c.id)), cards = pending.cards.filter(c => !heldIds.has(c.id));
         const selection = (ask ? group : cards).map(c => c.id);
         const area = reserveArea([...latest.cards, ...activeBoardTurns(address).map(t => t.area)], bounds(latest.cards, selection));
-        const askLabel = taskTitle || text || (ask ? `Ask about ${group.length} ${group.length === 1 ? 'object' : 'objects'}` : scope ? 'Canvas comment' : 'Send pending changes');
-        const message = payload(latest, scope, { ...pending, cards }, area) + `\nImage directory: ${path.join(dir, 'assets')}`;
+        const askLabel = taskTitle || label || text || (ask ? `Ask about ${group.length} ${group.length === 1 ? 'object' : 'objects'}` : scope ? 'Canvas comment' : 'Send pending changes');
+        const message = payload(latest, scope, { ...pending, cards }, area, !!spot) + `\nImage directory: ${path.join(dir, 'assets')}`;
         // Validate the exact snapshot we will send before opening or retiring a session.
         if (retire) closeSession(retire.sessionId);
         const { live, agent: current } = await activateSession(address, dir, latest.board, workspace.id, agent, options ?? {}, plan);
         const id = crypto.randomUUID(), now = new Date().toISOString();
-        startBoardTurn(address, live, { id, ask: askLabel, area, selection: new Set(selection), taskTitle, batch });
+        const shown = asked(job), stamp = { by: actorOf(live.meta), turn: id, sentAt: now };
+        const reply: Card | undefined = waiting ? { ...waiting, ...stamp, reply: { ...waiting.reply, agentId: current.id } } : spot ? newCard({
+            author: 'agent', ...stamp, title: 'Response', x: spot.x, y: spot.y, width: spot.width,
+            ...(spot.below ? { below: spot.below } : {}), reply: { ...(shown ? { ask: shown } : {}), agentId: current.id },
+        }) : undefined;
+        startBoardTurn(address, live, { id, ask: askLabel, area, selection: new Set(selection), taskTitle, batch, reply: reply?.id });
         try {
             pushUserMessage(live, message, { images });
         } catch (error) {
@@ -231,7 +294,7 @@ async function sendNow(address: BoardAddress, dir: string, { scope, options, tas
         const nextSeen = current.seen;
         // Card delivery markers drive the primary agent's pending changes; another agent only records what it has seen.
         const primary = latest.board.agents[0]?.id === current.id;
-        const diff = cards.map(before => {
+        const diff: Change<Card>[] = cards.map(before => {
             const after = structuredClone(before);
             if (ask || !scope) nextSeen[after.id] = contentHash(after);
             if (primary && (ask || !scope)) {
@@ -251,6 +314,12 @@ async function sendNow(address: BoardAddress, dir: string, { scope, options, tas
                 ['x', 'y', 'below', 'width', 'height', 'z'].every(key => entry.after?.[key as keyof Card] === before[key as keyof Card])) entry.after = after;
             return { id: before.id, before, after };
         });
+        if (reply) {
+            diff.push({ id: reply.id, before: waiting ?? null, after: reply });
+            nextSeen[reply.id] = contentHash(reply);
+            // Undo turn takes the reply away with the rest of the turn, whether or not it waited in the queue first.
+            latest.board.journal = recordTurn(latest.board.journal ?? [], id, stamp.by, { cards: [{ id: reply.id, before: null, after: reply }], edges: [] }, activeJournalIds(address));
+        }
         latest.board.lastSend = now;
         if (!scope) {
             for (const key of latest.board.tombstones) delete nextSeen[key];
@@ -258,10 +327,13 @@ async function sendNow(address: BoardAddress, dir: string, { scope, options, tas
         }
         const saved = await commitChanges(dir, latest, { cards: diff, edges: [] });
         const { board } = boardSnapshot(saved);
-        emitBoardEvent(address, { type: 'card', cards: saved.cards, board: {
+        const placed = saved.cards.find(c => c.id === reply?.id);
+        emitBoardEvent(address, { type: 'card', cards: saved.cards.filter(c => c !== placed), board: {
             rev: board.rev, agents: board.agents, lastSend: board.lastSend, workspaceId: board.workspaceId, tombstones: board.tombstones,
         }, bookkeeping: true });
-        return { sessionId: live.id, sent: true, held: held.length, queued: 0 };
+        // The reply is new work on the canvas, so it is announced as a write and not as delivery bookkeeping.
+        if (placed) emitBoardEvent(address, { type: 'card', cards: [placed], actor: placed.by, board: { rev: board.rev, turns: board.turns } });
+        return { sessionId: live.id, sent: true, held: held.length, queued: 0, reply: placed };
     });
 }
 
@@ -276,15 +348,17 @@ function drainQueue(address: BoardAddress, dir: string) {
             try {
                 const result = await sendNow(address, dir, job);
                 if (result.wait) { index++; continue; }
-                if (!result.sent) {
+                if (!result.sent && !result.canceled) {
                     emitBoardEvent(address, { type: 'notice', message: 'The queued ask has no remaining objects.' });
                     fail('Nothing was left to send');
+                    await dropReply(address, dir, job.reply);
                 }
                 if (result.held) emitBoardEvent(address, { type: 'notice', message: `${result.held} more visual cards are pending.` });
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 emitBoardEvent(address, { type: 'notice', message, error: true });
                 fail(message);
+                await dropReply(address, dir, job.reply);
             }
             jobs.splice(index, 1);
             setBoardQueue(address, jobs.length);
@@ -350,7 +424,7 @@ function reportIfDone(batchId: string) {
     const prompt = `Your delegated canvas agents have finished.\n${lines.join('\n')}\n` +
         `Their result cards are in this update. Review them against the original ask (${JSON.stringify(batch.ask)}) and reply with one combined answer: what was done, what conflicts or gaps remain, and what should happen next. Do not delegate the same assignments again.`;
     const focus = [...new Set([...batch.focus, ...batch.results.flatMap(r => r.cardIds)])];
-    void enqueueBoardJob(batch.address, { scope: { focus, prompt }, options: { agentId: batch.parentAgentId } })
+    void enqueueBoardJob(batch.address, { scope: { focus, prompt }, options: { agentId: batch.parentAgentId }, label: 'Combined results from the delegated agents' })
         .catch(error => emitBoardEvent(batch.address, { type: 'notice', message: `Could not report the swarm back: ${error instanceof Error ? error.message : String(error)}`, error: true }));
 }
 
@@ -362,9 +436,11 @@ async function enqueueBoardJob(address: BoardAddress, job: Job) {
         if (!result.wait) return result;
         const jobs = queues.get(key) ?? [];
         if (jobs.length >= 20) throw new HttpError(409, 'The canvas ask queue is full');
+        const reply = await holdReply(address, dir, job);
+        job.reply = reply?.id;
         jobs.push(job);
         queues.set(key, jobs);
         setBoardQueue(address, jobs.length);
-        return { ...result, queued: jobs.length };
+        return { ...result, queued: jobs.length, reply };
     });
 }

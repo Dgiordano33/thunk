@@ -49,7 +49,9 @@ export type BoardOptions = {
     onRename?: (id: string, text: string) => boolean;
     onConnect?: (from: string, to: string) => void;
     onTap?: (point: Point, event: PointerEvent, id?: string) => void;
-    onEdit?: (id: string) => void;
+    onEdit?: (id: string, event?: MouseEvent) => void;
+    /** A double-click on empty canvas, which starts a text card there. */
+    onCreate?: (point: Point, event: MouseEvent) => void;
     panning?: () => boolean;
     tool?: () => Tool;
     aspect?: (id: string) => number | undefined;
@@ -63,7 +65,7 @@ export const board = definePrimitive({
     options: {
         defaultViewport: 'value', onViewportChange: 'callback', panning: 'callback', tool: 'callback', label: 'callback',
         positions: 'value', onPositionsChange: 'callback', group: 'callback', boxes: 'value', onBoxesChange: 'callback',
-        selected: 'value', onSelectedChange: 'callback', selectable: 'callback', onTap: 'callback', onEdit: 'callback',
+        selected: 'value', onSelectedChange: 'callback', selectable: 'callback', onTap: 'callback', onEdit: 'callback', onCreate: 'callback',
         onRename: 'callback', readText: 'callback', onConnect: 'callback', aspect: 'callback',
     },
     controlled: ['positions', 'selected'],
@@ -193,7 +195,12 @@ export const board = definePrimitive({
         return {
             viewport, selection, move, resize, lasso, connect, inline, recovery,
             press,
-            editCard(id: string) { if (selectable(id)) context.options().onEdit?.(id); },
+            editCard(id: string, event: MouseEvent) { if (selectable(id)) context.options().onEdit?.(id, event); },
+            rootDouble(event: MouseEvent, el: HTMLElement) {
+                if (event.target !== el && event.target !== context.element('world')) return;
+                if ((context.options().tool?.() ?? 'write') !== 'write' || context.options().panning?.()) return;
+                context.options().onCreate?.(viewport.toCanvas(event.clientX, event.clientY), event);
+            },
             activate(event: KeyboardEvent, id: string) {
                 if (event.target !== context.element('card', id) || event.key !== 'Enter' && event.key !== 'F2' || event.ctrlKey || event.metaKey || event.altKey) return;
                 event.preventDefault();
@@ -272,6 +279,7 @@ export const board = definePrimitive({
                     api.viewport.wheel(event);
                 },
                 pointerdown: (event, { el, api }) => { if (el) api.rootPress(event, el); },
+                dblclick: (event, { el, api }) => { if (el) api.rootDouble(event, el); },
                 keydown: (event, { el, api }) => {
                     if (api.connect.keydown(event)) { event.stopPropagation(); return; }
                     if (event.target === el) api.viewport.keydown(event);
@@ -287,7 +295,7 @@ export const board = definePrimitive({
             on: {
                 pointerdown: (event, { el, api, key }) => { if (el) api.press(event, el, key); },
                 dblclick: (event, { api, key }) => {
-                    if (!control(event)) api.editCard(key);
+                    if (!control(event)) api.editCard(key, event);
                 },
                 keydown: (event, { api, key }) => api.activate(event, key),
             },

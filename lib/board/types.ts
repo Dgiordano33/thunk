@@ -77,8 +77,15 @@ export type Card = {
     sentAt: string | null;
     /** Id of the card this one is stacked directly under; the client keeps it there as heights change. Cleared when the user moves it. */
     below?: string | null;
-    /** An instruction the user asked about a focused group; shown as a chip with the reply chained under it. */
+    /** A legacy instruction chip. New asks record the question on the reply instead. */
     prompt?: boolean;
+    /** The answer to an ask. It hangs under what was asked about, so follow-ups read as one thread. */
+    reply?: {
+        /** What the person asked. Unset when the selection itself was the prompt. */
+        ask?: string;
+        /** The canvas agent that answered; a follow-up in the thread goes back to it. */
+        agentId?: string;
+    };
     agentEdit?: {
         markdown: string;
         contentJson?: JSONContent;

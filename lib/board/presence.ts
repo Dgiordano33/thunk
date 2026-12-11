@@ -10,7 +10,7 @@ import { canvasStatus } from './status';
 import type { CanvasStatus, Presence, PresenceTarget } from './types';
 
 type Session = Pick<LiveSession, 'id' | 'meta' | 'ctx' | 'events' | 'pending' | 'turn' | 'subscribers'>;
-export type ActiveBoardTurn = { id: string; ask: string; area: Rect; selection: Set<string>; taskTitle?: string; batch?: string };
+export type ActiveBoardTurn = { id: string; ask: string; area: Rect; selection: Set<string>; taskTitle?: string; batch?: string; reply?: string };
 type Member = { presence: Presence; run?: ActiveBoardTurn; externalTurn?: string; tasks?: Map<string, Presence> };
 type Room = { address: BoardAddress; members: Map<string, Member>; nextColor: number; queued: number };
 const g = globalThis as typeof globalThis & {

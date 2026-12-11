@@ -15,12 +15,12 @@ import { BoardPresence, presenceRect } from './board-presence';
 const layer = () => document.querySelector('[role="dialog"]:not([hidden]):not([data-state=closed]):not([data-ending-style]):not([data-canvas-shortcuts]),[role="alertdialog"]:not([hidden]),[role="menu"]:not([hidden]):not([data-state=closed]):not([data-ending-style])');
 
 export function BoardSurface({ base, handle, tool, choose, space, drawingColor, actions, selection, sectionCounts, commenting,
-    members, playback, turns, dismissed, dismiss, undoTurn, following, animated, fit, ask, send, undo, remove, removeEdge, duplicate, copy, paste, upload, draw, children }: {
+    members, playback, turns, dismissed, dismiss, undoTurn, following, animated, fit, ask, push, send, undo, remove, removeEdge, duplicate, copy, paste, upload, draw, children }: {
     base: string; handle: BoardHandle; tool: Tool; choose: (tool: Tool) => void; space: React.RefObject<boolean>; drawingColor?: BoardColor;
     actions: ItemActions; selection: string[]; sectionCounts: Map<string, number>; commenting?: { id: string };
     members: Record<string, Presence>; playback: BoardPlayback | null; turns: TurnSummary[]; dismissed: Set<string>;
     dismiss: (id: string) => void; undoTurn: (id: string) => void; following: string | null; animated: Set<string>;
-    fit: (selected: boolean) => void; ask: () => void; send: () => void; undo: (direction: 'undo' | 'redo') => void;
+    fit: (selected: boolean) => void; ask: () => void; push: () => void; send: () => void; undo: (direction: 'undo' | 'redo') => void;
     remove: () => void; removeEdge: (id: string) => void; duplicate: () => void;
     copy: (event: DataTransfer) => boolean; paste: (data: DataTransfer, at: Point) => boolean;
     upload: (files: FileList, at: Point) => void; draw: (points: Point[]) => void;
@@ -102,6 +102,9 @@ export function BoardSurface({ base, handle, tool, choose, space, drawingColor, 
         return (a.z ?? 0) - (b.z ?? 0);
     }), [cards]);
 
+    // A reply waits in its thread from the moment it is asked for; these are the turns still being answered.
+    const answering = new Map(Object.values(members).flatMap(m => m.turn && (m.state === 'working' || m.state === 'waiting')
+        ? [[m.turn.id, `${m.actor.name} · ${m.state === 'waiting' ? 'Needs you' : m.doing ?? 'Working'}`]] as const : []));
     const landed = new Map(Object.values(members).flatMap(m => m.turn && m.state === 'done' && !dismissed.has(m.turn.id) &&
         turns.some(t => t.id === m.turn!.id && !t.undone) ? [[m.turn.id, m.color]] as const : []));
 
@@ -119,7 +122,8 @@ export function BoardSurface({ base, handle, tool, choose, space, drawingColor, 
             else handle.api.clear();
             host.current?.focus({ preventScroll: true });
         }}/>
-        <CanvasShortcut keys="mod+enter" when={canAsk} action={ask} description="Ask about selection"/>
+        <CanvasShortcut keys="mod+enter" when={canAsk} action={push} description="Send selection as the prompt"/>
+        <CanvasShortcut keys="/" when={commands} action={ask} description="Ask about selection"/>
         <CanvasShortcut keys="mod+shift+enter" when={canAsk} action={send} description="Send pending changes"/>
         <CanvasShortcut keys="mod+a" when={commands} action={e => handle.api.selection.toggleAll({ reason: 'item-press', event: e })} description="Select all"/>
         <CanvasShortcut keys="mod+d" when={commands} action={duplicate} description="Duplicate"/>
@@ -146,7 +150,7 @@ export function BoardSurface({ base, handle, tool, choose, space, drawingColor, 
                     selected={active.has(card.id)} active={selected.length === 1 && selected[0] === card.id} writing={editing?.id === card.id ? editing.at ?? EMPTY_POINT : undefined} inline={inline === card.id}
                     commenting={commenting?.id === card.id ? commenting : undefined} actions={actions} tool={tool}
                     order={card.kind === 'section' ? 1 : 10 + i} sectionCount={sectionCounts.get(card.id) ?? 0}
-                    agentColor={card.turn ? landed.get(card.turn) : undefined} animated={animated.has(card.id)}/>)}
+                    agentColor={card.turn ? landed.get(card.turn) : undefined} answering={card.reply && card.turn ? answering.get(card.turn) : undefined} animated={animated.has(card.id)}/>)}
                 <BoardPresence members={members} cards={cards} playback={playback} turns={turns} dismissed={dismissed} dismiss={dismiss} undo={undoTurn}/>
                 {stroke && <svg className="board-ink-preview" width="1" height="1" aria-hidden="true">
                     {stroke.length === 1 ? <circle cx={stroke[0].x} cy={stroke[0].y} r="1.5" fill={drawingColor ? `var(--board-${drawingColor}-ink)` : 'currentColor'}/>

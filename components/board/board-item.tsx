@@ -47,7 +47,7 @@ const markerInk = (color?: BoardColor) => color ? `var(--board-${color}-ink)` : 
 
 type Thread = { quote: string; id?: string; x?: number; y?: number; anchor?: ChartAnchor };
 
-export const BoardItem = memo(function BoardItem({ card: c, base, visible, selected, active, writing, inline, commenting, actions, tool: boardTool, order, sectionCount, agentColor, animated }: {
+export const BoardItem = memo(function BoardItem({ card: c, base, visible, selected, active, writing, inline, commenting, actions, tool: boardTool, order, sectionCount, agentColor, answering, animated }: {
     card: Card;
     base: string;
     visible: boolean;
@@ -61,6 +61,8 @@ export const BoardItem = memo(function BoardItem({ card: c, base, visible, selec
     order: number;
     sectionCount: number;
     agentColor?: number;
+    /** Who is writing this reply and what they are doing, while its turn runs. */
+    answering?: string;
     animated: boolean;
 }) {
     const ref = useRef<HTMLElement>(null);
@@ -164,6 +166,9 @@ export const BoardItem = memo(function BoardItem({ card: c, base, visible, selec
 
       {c.prompt && <div className="inline-flex max-w-full cursor-default items-start gap-2 rounded-2xl border bg-background py-1.5 pr-3.5 pl-2.5 text-sm shadow-xs"><CornerDownRightIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true"/><span className="min-w-0 whitespace-pre-wrap break-words">{c.markdown}</span></div>}
 
+      {c.reply?.ask && <p className="board-reply-ask"><CornerDownRightIcon aria-hidden="true"/><span className="sr-only">You asked: </span><span>{c.reply.ask}</span></p>}
+      {c.reply && !c.markdown.trim() && !writing && <p className="board-reply-wait" data-working={answering ? '' : undefined} role="status">
+        {answering ?? (c.turn ? 'No reply' : 'Queued')}</p>}
       {c.kind === 'doc' && !c.prompt && (writing
         ? <BoardDocEditor card={c} label={label} at={writing.x !== undefined && writing.y !== undefined ? writing as { x: number; y: number } : undefined}
             onBoardKey={key => actions.editorKey(latest(), key)} onChange={edit} onComment={(quote, id) => setThread({ quote, id })}

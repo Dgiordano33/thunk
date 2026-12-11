@@ -1,5 +1,5 @@
 'use client';
-import type { ComponentProps, ReactElement, ReactNode } from 'react';
+import type { ComponentProps, KeyboardEvent, ReactElement, ReactNode } from 'react';
 import type { VariantProps } from 'class-variance-authority';
 import { Button as SdkButton } from '@ui-sdk/react/button';
 import { Menu, MenuContent, MenuContextTrigger, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
@@ -130,7 +130,7 @@ export function BoardShortcutHint({ keys }: { keys: string }) {
     return <kbd className="board-key">{text}</kbd>;
 }
 
-export function BoardMentions({ items, onChoose, placeholder, label, input, value, onInput }: {
+export function BoardMentions({ items, onChoose, placeholder, label, input, value, onInput, onKeyDown }: {
     items: { value: string; label: string }[];
     onChoose: (id: string) => void;
     placeholder: string;
@@ -138,9 +138,10 @@ export function BoardMentions({ items, onChoose, placeholder, label, input, valu
     input: React.RefObject<HTMLInputElement | null>;
     value: string;
     onInput: (text: string) => void;
+    onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
 }) {
     return <TriggerMenu triggers={[{ char: '@', type: 'mention', items }]} onSelect={(id, details) => { details.insert(''); onChoose(id); }}>
-        <TriggerMenuInput render={<input ref={input} data-board-ask-input autoFocus value={value} onChange={e => onInput(e.target.value)} placeholder={placeholder}
+        <TriggerMenuInput render={<input ref={input} data-board-ask-input value={value} onChange={e => onInput(e.target.value)} onKeyDown={onKeyDown} placeholder={placeholder}
             aria-label={label} maxLength={20000} className="min-w-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"/>}/>
         <TriggerMenuStatus className="sr-only"/>
         <TriggerMenuContent side="top" className={cn(BOARD_PANEL, 'min-w-36 p-1')}>
