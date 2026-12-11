@@ -33,6 +33,76 @@ test.after(() => fs.rm(base, { recursive: true, force: true }));
 const { Connectors, readConnectors, saveConnectors, maskConnectors, codexConnectors } = require("../lib/projects/connectors.ts");
 const { buildOptions, hierarchyPrompt, autoMemoryTail, sessionTasks } = require("../lib/agent/options.ts");
 
+test("folder approval releases matching project Reads and can be revoked for live sessions", async (t) => {
+  const { buildCanUseTool } = require("../lib/agent/permissions.ts");
+  const { registerSession, evictSession } = require("../lib/agent/session-registry.ts");
+  const { insertProject } = require("../lib/db/repo/projects.ts");
+  const { POST: decide } = require("../app/api/sessions/[id]/permission/route.ts");
+  const { DELETE: revoke } = require("../app/api/projects/[id]/read-folders/route.ts");
+  const project = await insertProject({ name: "Read approvals", dataKey: "read-approvals", slug: "read-approvals" });
+  const folder = path.join(base, "screens");
+  const file = path.join(folder, "picture.png");
+  const child = path.join(folder, "nested", "detail.png");
+  await fs.mkdir(path.dirname(child), { recursive: true });
+  await fs.writeFile(file, "data");
+  await fs.writeFile(child, "data");
+  const outside = `${folder}-private.png`;
+  await fs.writeFile(outside, "private");
+  const link = path.join(folder, "link.png");
+  await fs.symlink(outside, link);
+
+  function session(projectId) {
+    const id = crypto.randomUUID();
+    const live = { id, meta: { projectId, status: "running" }, events: [], seq: 0, subscribers: new Set(), pending: new Map() };
+    registerSession(live);
+    t.after(() => evictSession(live));
+    return live;
+  }
+  function ask(live, file_path, tool = "Read", options = {}) {
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    return buildCanUseTool(live)(tool, { file_path }, { signal: controller.signal, toolUseID: crypto.randomUUID(), ...options });
+  }
+  async function parked(live, file, tool, options) {
+    const ready = new Promise((resolve) => {
+      const subscriber = (event) => {
+        if (event.type !== "permission_request") return;
+        live.subscribers.delete(subscriber);
+        resolve(event);
+      };
+      live.subscribers.add(subscriber);
+    });
+    const result = ask(live, file, tool, options);
+    return { event: await ready, result };
+  }
+  const request = (method, body) => new Request("http://127.0.0.1", { method, body: JSON.stringify(body) });
+  const context = (id) => ({ params: Promise.resolve({ id }) });
+  const live = session(project.id), colleague = session(project.id), other = session("other");
+  const one = await parked(live, file);
+  const two = await parked(colleague, child);
+  const foreign = await parked(other, file);
+  const escaped = await parked(colleague, link);
+  assert.equal(one.event.readFolder, folder);
+  assert.equal(escaped.event.readFolder, undefined);
+  const decision = { requestId: one.event.requestId, decision: "allow_read_folder" };
+  assert.equal((await decide(request("POST", { ...decision, readFolder: base }), context(live.id))).status, 400);
+  assert.equal((await decide(request("POST", { ...decision, readFolder: folder }), context(live.id))).status, 200);
+  assert.equal((await one.result).behavior, "allow");
+  assert.equal((await two.result).behavior, "allow");
+  assert.ok(other.pending.has(foreign.event.requestId));
+  assert.ok(colleague.pending.has(escaped.event.requestId));
+  assert.equal((await ask(session(project.id), child)).behavior, "allow");
+  assert.equal((await parked(live, file, "Write")).event.readFolder, undefined);
+  for (const options of [{ decisionReasonType: "rule" }, { matchedAskRule: { toolName: "Read" } }, { suppressAlwaysAllowRule: true }]) {
+    assert.equal((await parked(live, file, "Read", options)).event.readFolder, undefined);
+  }
+
+  const removed = await revoke(request("DELETE", { folder }), context(project.id));
+  assert.deepEqual(await removed.json(), { folders: [] });
+  const again = await parked(live, file);
+  assert.equal(again.event.readFolder, folder);
+});
+
 test("connector validation, masking and conflict-safe round trips", async () => {
   const key = "connectors";
   const config = { mcpServers: {

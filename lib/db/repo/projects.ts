@@ -38,9 +38,53 @@ function toProject(r: Row): Project {
 
 // Memory-only mode (THUNK_DATABASE=memory, or the embedded database is held by another process): projects live for the server's lifetime. Pinned to globalThis for HMR.
 // Stored without repos; `withRepos` attaches the current list on every read.
-const g = globalThis as typeof globalThis & { __thunkMemProjectsV2?: Map<string, Project> };
+const g = globalThis as typeof globalThis & {
+  __thunkMemProjectsV2?: Map<string, Project>;
+  __thunkReadFolders?: Map<string, string[]>;
+};
 const mem = (g.__thunkMemProjectsV2 ??= new Map());
+const memReadFolders = (g.__thunkReadFolders ??= new Map<string, string[]>());
 const withRepos = (p: Project): Project => ({ ...p, archived: p.archived ?? false, repos: memProjectRepos(p.id) });
+
+export async function listApprovedReadFolders(id: string): Promise<string[]> {
+  const client = db();
+  if (!client) return memReadFolders.get(id) ?? [];
+  const [row] = await client.query<{ approved_read_folders: string[] }>(
+    "select approved_read_folders from projects where id = $1",
+    [id],
+  );
+  return row?.approved_read_folders ?? [];
+}
+
+export async function approveReadFolder(id: string, folder: string) {
+  const client = db();
+  if (!client) {
+    if (!mem.has(id)) return false;
+    memReadFolders.set(id, [...new Set([...(memReadFolders.get(id) ?? []), folder])]);
+    return true;
+  }
+  const rows = await client.query(
+    `update projects set approved_read_folders = array_append(array_remove(approved_read_folders, $2), $2)
+     where id = $1 returning id`,
+    [id, folder],
+  );
+  return rows.length > 0;
+}
+
+export async function revokeReadFolder(id: string, folder: string): Promise<string[]> {
+  const client = db();
+  if (!client) {
+    const folders = (memReadFolders.get(id) ?? []).filter((path) => path !== folder);
+    if (folders.length) memReadFolders.set(id, folders);
+    else memReadFolders.delete(id);
+    return folders;
+  }
+  const [row] = await client.query<{ approved_read_folders: string[] }>(
+    "update projects set approved_read_folders = array_remove(approved_read_folders, $2) where id = $1 returning approved_read_folders",
+    [id, folder],
+  );
+  return row?.approved_read_folders ?? [];
+}
 
 /** Attach registered folders whose repo is still in the project. Pure: one query, no file reads or writes. */
 const attachFolders = <T extends Project>(project: T, folders: RepoFolder[]): T => ({
@@ -125,6 +169,7 @@ export async function deleteProject(id: string): Promise<void> {
     for (const task of await listTasks({ projectId: id })) await deleteTask(task.id);
     memForgetProject(id);
     forgetRepoFolders(id);
+    memReadFolders.delete(id);
     mem.delete(id);
     return;
   }

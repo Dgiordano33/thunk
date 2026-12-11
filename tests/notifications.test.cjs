@@ -67,6 +67,16 @@ test("session requests have usable actions, resolve on answer, and close clears 
   await sessionNotification(live, { type: "permission_request", requestId: "1b", toolName: "Bash", input: { command: "npm test" }, suggestions: [{ type: "addRules" }] });
   const scoped = (await repo.listNotifications()).find((n) => n.subjectKey === "session:a:req:1b");
   assert.deepEqual(scoped.actions.map((x) => [x.label, x.body.decision]), [["Allow", "allow"], ["Allow for this session", "allow_always"], ["Deny", "deny"]]);
+  await sessionNotification(live, { type: "permission_request", requestId: "1c", toolName: "Read", input: { file_path: "/tmp/before/image.png" }, readFolder: "/tmp/before" });
+  const read = (await repo.listNotifications()).find((n) => n.subjectKey === "session:a:req:1c");
+  assert.deepEqual(read.actions.at(-1), {
+    label: "Always allow folder reads…",
+    method: "POST",
+    path: "/api/sessions/a/permission",
+    body: { requestId: "1c", decision: "allow_read_folder", readFolder: "/tmp/before" },
+    confirmReadFolder: "/tmp/before",
+  });
+  await sessionNotification(live, { type: "permission_resolved", requestId: "1c" });
   await sessionNotification(live, { type: "permission_resolved", requestId: "1b" });
   await sessionNotification(live, { type: "permission_resolved", requestId: "1" });
   assert.equal((await repo.countOpen()).action, 0);
@@ -288,4 +298,19 @@ test("a persisted request group keeps distinct approvals and reading an answer d
   await repo.markRead([answer.id]);
   assert.equal((await repo.getNotification(answer.id)).status,'open');
   assert.ok((await repo.getNotification(answer.id)).readAt);
+});
+
+test("the database saves and revokes read approvals per project", async (t) => {
+  const { testDb } = require("./helpers/test-db.cjs");
+  const { approveReadFolder, listApprovedReadFolders, revokeReadFolder } = require("../lib/db/repo/projects.ts");
+  const db = await testDb();
+  const mocked = t.mock.method(require("../lib/db/server.ts"), "db", () => db);
+  t.after(() => { mocked.mock.restore(); return db.close(); });
+  const [first, other] = await db.query("insert into projects (name, data_key, slug) values ('First', 'first', 'first'), ('Other', 'other', 'other') returning id");
+  const folder = "/tmp/before";
+  await Promise.all([approveReadFolder(first.id, folder), approveReadFolder(first.id, folder), approveReadFolder(first.id, "/tmp/after")]);
+  assert.deepEqual((await listApprovedReadFolders(first.id)).sort(), ["/tmp/after", folder]);
+  assert.deepEqual(await listApprovedReadFolders(other.id), []);
+  assert.deepEqual(await revokeReadFolder(first.id, folder), ["/tmp/after"]);
+  assert.deepEqual(await listApprovedReadFolders(first.id), ["/tmp/after"]);
 });

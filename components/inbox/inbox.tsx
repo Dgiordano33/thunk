@@ -1,6 +1,7 @@
 "use client";
 
 import { Thoughts, ThoughtReview } from "@/components/capture/thoughts";
+import { confirmReadFolder } from "@/components/approvals/confirm-read-folder";
 import { useCaptures } from "@/components/capture/use-captures";
 import type { Capture } from "@/lib/capture/types";
 import { FloatingWindow, WindowControls, useWindowHandle } from "@/components/world/floating-window";
@@ -199,6 +200,7 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     } catch (err) { toast.error(`Couldn’t restore ${label}`, { description: (err as Error).message }); }
   }
   async function act(n: Notification, action: Notification["actions"][number]) {
+    if (action.confirmReadFolder && !await confirmReadFolder(action.confirmReadFolder)) return;
     markPending([n.id], true);
     armAdvance(n);
     try { await api.notificationAction(action); await refreshNotifications(); setAnnouncement(`${action.label}: done.`); }

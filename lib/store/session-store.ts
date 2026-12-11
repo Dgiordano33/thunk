@@ -38,6 +38,7 @@ export type PendingRequest =
       description?: string;
       decisionReason?: string;
       suggestions?: PermissionSuggestion[];
+      readFolder?: string;
       decision?: "allow" | "deny" | "cancelled";
     })
   | (RequestBase & { kind: "question"; questions: Question[]; answers?: Record<string, string> | null; routedTo?: "chief"; escalation?: { recommendation: string | null; reason: string }; by?: "chief" })
@@ -287,6 +288,7 @@ function reduce(s: SessionData, e: HarnessEvent, write: BatchWriter): Partial<Se
         description: e.description,
         decisionReason: e.decisionReason,
         suggestions: e.suggestions,
+        readFolder: e.readFolder,
       }, write);
 
     case "permission_resolved": {

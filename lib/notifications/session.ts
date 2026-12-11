@@ -27,6 +27,13 @@ export async function sessionNotification(live: LiveSession, e: HarnessEvent & {
       // "Allow for this session" scopes the agent's suggested rules to the session; without suggestions it would be a plain Allow.
       const decisions = e.suggestions?.length ? (["allow", "allow_always", "deny"] as const) : (["allow", "deny"] as const);
       for (const decision of decisions) actions.push({ label: PERMISSION_LABELS[decision], method: "POST", path: `/api/sessions/${sessionId}/permission`, body: { requestId: e.requestId, decision } });
+      if (e.readFolder) actions.push({
+        label: "Always allow folder reads…",
+        method: "POST",
+        path: `/api/sessions/${sessionId}/permission`,
+        body: { requestId: e.requestId, decision: "allow_read_folder", readFolder: e.readFolder },
+        confirmReadFolder: e.readFolder,
+      });
     }
     if (e.type === "plan_proposed") actions.push({ label: "Approve plan", method: "POST", path: `/api/sessions/${sessionId}/plan`, body: { requestId: e.requestId, documentId: e.documentId, decision: "approve", editedMarkdown: e.plan } });
     if (e.type === "ask_question" && e.questions.length === 1 && !e.questions[0].multiSelect) {
