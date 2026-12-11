@@ -19,6 +19,7 @@ export type PendingRequest = {
   toolUseId: string;
   input: Record<string, unknown>;
   suggestions?: unknown[];
+  readFolder?: string;
   /** Set while the project chief, not the person, owns a worker's question. */
   routedTo?: "chief";
   resolve: (result: PermissionResult) => void;

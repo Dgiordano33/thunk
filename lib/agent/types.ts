@@ -58,6 +58,7 @@ export type Question = {
 };
 
 export type PermissionSuggestion = Record<string, unknown>;
+export type PermissionDecision = "allow" | "allow_always" | "allow_read_folder" | "deny";
 
 export type HarnessEventBody =
   | { type: "board_op"; boardId: string; op: import("@/lib/board/types").BoardOp }
@@ -97,6 +98,7 @@ export type HarnessEventBody =
       description?: string;
       decisionReason?: string;
       suggestions?: PermissionSuggestion[];
+      readFolder?: string;
     }
   | { type: "permission_resolved"; requestId: string; decision: "allow" | "deny" | "cancelled" }
   /** routedTo: a worker's question went to its project chief before the person. */

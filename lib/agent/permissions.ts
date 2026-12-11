@@ -8,6 +8,8 @@ import { TASK_TOOL_NAMES } from "@/lib/tasks/tools";
 import { VAULT_TOOL_NAMES } from "@/lib/vault/tools";
 import { MEMORY_TOOL_NAMES } from "@/lib/memory/tools";
 import type { Question } from "./types";
+import { listApprovedReadFolders } from "@/lib/db/repo/projects";
+import { matchesReadFolder, readFolderTarget } from "./read-folders";
 
 /**
  * Every tool call the SDK can't auto-approve lands here. We park it as a
@@ -15,7 +17,7 @@ import type { Question } from "./types";
  * user answers via a POST route (or the SDK aborts it).
  */
 export function buildCanUseTool(live: LiveSession): CanUseTool {
-  return (toolName, input, opts) => {
+  return async (toolName, input, opts) => {
     if (live.meta.origin?.kind === "top_chief" && TOP_CHIEF_DISALLOWED_TOOLS.includes(toolName))
       return Promise.resolve({ behavior: "deny", message: "The top chief routes work. Use route_plan; project chiefs do the work." });
     if (live.meta.origin?.kind === "top_chief" && TOP_CHIEF_TOOL_NAMES.some((name) => toolName === `mcp__thunk__${name}`))
@@ -26,6 +28,25 @@ export function buildCanUseTool(live: LiveSession): CanUseTool {
       return Promise.resolve({ behavior: "allow", updatedInput: input });
     if ([...(live.meta.origin?.kind === "board" ? BOARD_TOOL_NAMES : hasCanvasTools(live) ? CANVAS_TOOL_NAMES : []), ...TASK_TOOL_NAMES, ...VAULT_TOOL_NAMES, ...MEMORY_TOOL_NAMES, "notify"].some((name) => toolName === `mcp__thunk__${name}`))
       return Promise.resolve({ behavior: "allow", updatedInput: input });
+
+    // The bridge includes a structured reason when the CLI supplies one. Only
+    // ordinary out-of-directory Reads are eligible for a saved folder approval.
+    const reason = "decisionReasonType" in opts ? opts.decisionReasonType : undefined;
+    const canApproveFolder = toolName === "Read" && (reason === undefined || reason === "workingDir") &&
+      !opts.matchedAskRule && !opts.defaultToNo && !opts.suppressAlwaysAllowRule &&
+      !("requiresUserInteraction" in opts && opts.requiresUserInteraction) &&
+      !("serverPolicyAskOnly" in opts && opts.serverPolicyAskOnly);
+    const readTarget = canApproveFolder ? await readFolderTarget(input) : null;
+    if (readTarget) {
+      const folders = await listApprovedReadFolders(live.meta.projectId).catch((err) => {
+        console.error("[thunk] could not load approved read folders", err);
+        return [];
+      });
+      if (!opts.signal.aborted && folders.some((folder) => matchesReadFolder(folder, readTarget))) {
+        return { behavior: "allow", updatedInput: { ...input, file_path: readTarget.file } };
+      }
+    }
+    if (opts.signal.aborted) return { behavior: "deny", message: "The request was cancelled." };
 
     const requestId = crypto.randomUUID();
     const toolUseId = opts.toolUseID;
@@ -62,6 +83,7 @@ export function buildCanUseTool(live: LiveSession): CanUseTool {
         description: opts.description,
         decisionReason: opts.decisionReason,
         suggestions: opts.suggestions as Record<string, unknown>[] | undefined,
+        readFolder: readTarget?.folder,
       });
     }
 
@@ -80,6 +102,7 @@ export function buildCanUseTool(live: LiveSession): CanUseTool {
         toolUseId,
         input,
         suggestions: opts.suggestions,
+        readFolder: readTarget?.folder,
         routedTo,
         resolve: (result) => {
           opts.signal.removeEventListener("abort", onAbort);

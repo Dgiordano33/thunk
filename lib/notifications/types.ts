@@ -28,7 +28,7 @@ export type Notification = {
   projectId: string; workspaceId: string | null; sessionId: string | null; runId: string | null;
   requestKey?: string | null;
   subjectKey: string; title: string; detail: string | null; href: string;
-  actions: { label: string; method: "POST"; path: string; body?: unknown }[];
+  actions: { label: string; method: "POST"; path: string; body?: unknown; confirmReadFolder?: string }[];
   status: "open" | "resolved" | "dismissed";
   readAt: string | null; resolvedAt: string | null; createdAt: string; updatedAt: string;
 };

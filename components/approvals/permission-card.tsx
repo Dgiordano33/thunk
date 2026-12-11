@@ -6,9 +6,10 @@ import { CodeBlock } from "@/components/ai-elements/code-block";
 import { toolSummary } from "@/components/chat/tool-call";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { PROVIDER_LABELS, providerOf } from "@/lib/agent/types";
+import { PROVIDER_LABELS, providerOf, type PermissionDecision } from "@/lib/agent/types";
 import { api } from "@/lib/client/api";
 import { useSession, type PendingRequest } from "@/lib/store/session-store";
+import { confirmReadFolder } from "./confirm-read-folder";
 
 const EXT_LANG: Record<string, string> = {
   ts: "typescript", tsx: "tsx", js: "javascript", jsx: "jsx", mjs: "javascript", json: "json", md: "markdown",
@@ -58,11 +59,13 @@ export function PermissionRequest({ req, sessionId, model }: { req: Extract<Pend
   const { code, lang } = previewOf(req.toolName, input);
   const canAlways = Boolean(req.suggestions?.length);
 
-  const decide = async (decision: "allow" | "allow_always" | "deny") => {
+  const decide = async (decision: PermissionDecision) => {
+    const readFolder = decision === "allow_read_folder" ? req.readFolder : undefined;
+    if (decision === "allow_read_folder" && (!readFolder || !await confirmReadFolder(readFolder))) return;
     setBusy(true);
     setError(null);
     try {
-      await api.permission(sessionId, { requestId, decision, message: decision === "deny" ? message : undefined });
+      await api.permission(sessionId, { requestId, decision, readFolder, message: decision === "deny" ? message : undefined });
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -135,6 +138,11 @@ export function PermissionRequest({ req, sessionId, model }: { req: Extract<Pend
           {canAlways && (
             <Button size="sm" variant="secondary" className="max-md:col-span-2" onClick={() => decide("allow_always")} disabled={busy}>
               Allow for this session
+            </Button>
+          )}
+          {req.readFolder && (
+            <Button size="sm" variant="outline" className="max-md:col-span-2" onClick={() => decide("allow_read_folder")} disabled={busy}>
+              Always allow folder reads…
             </Button>
           )}
           {error && <span className="text-destructive text-xs max-md:col-span-2">{error}</span>}

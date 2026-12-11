@@ -9,7 +9,7 @@ import type { RuntimeSnapshot, ProcessKind } from "@/lib/projects/runtime-types"
 import type { workspaceGitState } from "@/lib/projects/workspace-git";
 import type { PromptImage } from "@/lib/prompts/schema";
 import type { RevisionComment, RevisionStat } from "@/lib/revisions/build-payload";
-import type { ModelOption, SessionMeta } from "@/lib/agent/types";
+import type { ModelOption, PermissionDecision, SessionMeta } from "@/lib/agent/types";
 import type { Artifact, DocComment } from "@/lib/documents/types";
 import type { RoutineInput, RoutinePatch } from "@/lib/routines/schema";
 import type { Routine, RoutineRun, RoutineSummary } from "@/lib/routines/types";
@@ -269,8 +269,11 @@ export const api = {
     call<{ files: string[]; commands: string[]; notes: { title: string; path: string }[] }>(`/api/workspaces/${id}/prompt-context`),
   permission: (
     id: string,
-    body: { requestId: string; decision: "allow" | "allow_always" | "deny"; message?: string },
+    body: { requestId: string; decision: PermissionDecision; message?: string; readFolder?: string },
   ) => post(`/api/sessions/${id}/permission`, body),
+  approvedReadFolders: (id: string) => call<{ folders: string[] }>(`/api/projects/${id}/read-folders`),
+  revokeReadFolder: (id: string, folder: string) =>
+    call<{ folders: string[] }>(`/api/projects/${id}/read-folders`, { method: "DELETE", json: { folder } }),
   answer: (id: string, body: { requestId: string; answers: Record<string, string> | null }) =>
     post(`/api/sessions/${id}/answer`, body),
   approvePlan: (
