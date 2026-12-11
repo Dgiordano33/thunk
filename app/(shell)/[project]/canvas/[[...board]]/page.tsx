@@ -32,6 +32,6 @@ export default async function CanvasPage({ params, searchParams }: PageProps<'/[
     const reports = await canvasWorkerReports(project.id, initial);
     // The board owns its scroll and gestures, so it fills the pane instead of scrolling inside it.
     return <div className="sky-surface h-full overflow-hidden bg-background text-foreground">
-      <DesktopOnly href={`/${project.slug}`}><BoardView key={`${project.id}:${boardId}`} sessions={sessions} boardId={boardId} projectId={project.id} slug={project.slug} model={boardModel(initial.board)} reports={reports} focusCard={one(query.card)} initial={initial}/></DesktopOnly>
+      <DesktopOnly href={`/${project.slug}`}><BoardView key={`${project.id}:${boardId}`} repos={project.repos.filter(r => r.kind === 'repo').map(({ id, name }) => ({ id, name }))} sessions={sessions} boardId={boardId} projectId={project.id} slug={project.slug} model={boardModel(initial.board)} reports={reports} focusCard={one(query.card)} initial={initial}/></DesktopOnly>
     </div>;
 }

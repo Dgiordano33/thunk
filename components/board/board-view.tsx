@@ -23,6 +23,7 @@ import { ModelSelect } from '@/components/chat/model-select';
 import { NewCanvasDialog } from './canvas-name-dialog';
 import { itemLabel, type CardAction, type ItemActions } from './board-item';
 import { BoardButton, BoardPopover } from './board-ui';
+import { CanvasExport } from './canvas-export';
 import { ShareCanvas } from './share-canvas';
 import { BoardDock, BoardUndo, BoardZoom, type ToolSettings } from './board-dock';
 import { BoardAsk, BoardPending } from './board-ask';
@@ -48,14 +49,15 @@ const makeDoc = (at: Point, markdown = ''): Card => ({
     markdown, baselineMarkdown: '', comments: [], strokes: [], sentAt: null,
 });
 
-export function BoardView({ projectId, slug, initial, boardId, sessions, model: initialModel, focusCard, reports }: {
-    projectId: string; boardId: string; sessions: CanvasSession[]; slug: string;
+export function BoardView({ projectId, slug, initial, boardId, sessions, repos, model: initialModel, focusCard, reports }: {
+    repos: { id: string; name: string }[]; projectId: string; boardId: string; sessions: CanvasSession[]; slug: string;
     reports: React.ComponentProps<typeof BoardRoster>['reports'];
     model: string; focusCard?: string; initial: Snapshot;
 }) {
     const router = useRouter(), base = boardBase(projectId, boardId);
     const cards = useBoard(s => s.cards), board = useBoard(s => s.board);
     const selected = useBoard(s => s.selected), editing = useBoard(s => s.editing);
+    const [exportScope, setExportScope] = useState<{ ids: string[]; whole: boolean }>();
     const [creating, setCreating] = useState(false), [model, setModel] = useState(initialModel);
     const [title, setTitle] = useState(sessions.find(s => s.id === boardId)?.name ?? 'Canvas');
     const [tool, setTool] = useState<Tool>('write');
@@ -545,7 +547,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
             upload={(files, at) => void upload(files, at)} draw={draw}>
             {askBox && selection.length
                 ? <BoardAsk anchor={askBox} ids={selection} subject={subject} agents={agents} models={models} defaultModel={model} thread={thread.some(c => c.reply)} threadAgent={threadAgent}
-                    focus={ask} quiet={!!editing} send={sendSelection} leave={focusCanvas}/>
+                    onExport={() => setExportScope({ ids: selection, whole: false })} focus={ask} quiet={!!editing} send={sendSelection} leave={focusCanvas}/>
                 : <BoardPending open={ask.open} onOpen={open => setAsk(a => ({ ...a, open }))} pending={pending} send={() => void send()}/>}
         </BoardSurface>
         <div className="board-panel board-title">
@@ -556,6 +558,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
                     onClick={() => handle.api.inline.start(CANVAS_TITLE)} onKeyDown={e => {
                         if (e.key === 'F2') { e.preventDefault(); handle.api.inline.start(CANVAS_TITLE); }
                     }}>{title}</button></h1>}
+            <BoardButton size="xs" variant="ghost" disabled={!cards.length} onClick={() => setExportScope({ ids: selection, whole: !selection.length })}>Export…</BoardButton>
             <ShareCanvas projectId={projectId} boardId={boardId} title={title}/>
             <BoardPopover title="Canvas settings" align="start" className="w-64" trigger={<BoardButton size="icon-xs" variant="ghost" aria-label="Canvas settings"><EllipsisIcon/></BoardButton>}>
                 <BoardButton size="sm" variant="ghost" onClick={() => setCreating(true)}><PlusIcon/>New canvas</BoardButton>
@@ -577,6 +580,7 @@ export function BoardView({ projectId, slug, initial, boardId, sessions, model: 
             if (e.target.files) void upload(e.target.files, imagePoint.current ?? center());
             e.target.value = '';
         }}/>
+        {exportScope && <CanvasExport repos={repos} projectId={projectId} boardId={boardId} title={title} cards={cards} edges={board?.edges ?? []} focus={exportScope.ids} initialWhole={exportScope.whole} close={() => setExportScope(undefined)}/>}
         <NewCanvasDialog open={creating} onOpenChange={setCreating} project={{ id: projectId, slug }} beforeLeave={flush}/>
     </div>;
 }
