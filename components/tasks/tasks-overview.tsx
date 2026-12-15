@@ -5,10 +5,11 @@ import Link from "next/link";
 import { CivPanel } from "@/components/world/civ-panel";
 import { FloatingWindow, WindowControls, useWindowHandle } from "@/components/world/floating-window";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { Task } from "@/lib/tasks/types";
 import { TaskBoard } from "./task-board";
 
-export function TasksOverview({ projects }: { projects: { id: string; name: string }[] }) {
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+export function TasksOverview({ projects,initialTask }: { initialTask?:Task; projects: { id: string; name: string }[] }) {
+  const [projectId, setProjectId] = useState(initialTask?.projectId ?? projects[0]?.id ?? "");
   const handle = useWindowHandle();
   return <FloatingWindow className="absolute inset-x-4 top-20 bottom-4 z-10 flex flex-col">
     <CivPanel className="min-h-0 flex-1" bodyClassName="flex h-full min-h-0 flex-col">
@@ -21,7 +22,7 @@ export function TasksOverview({ projects }: { projects: { id: string; name: stri
         <WindowControls />
       </header>
       <div className="min-h-0 flex-1 overflow-auto">
-        {projectId ? <TaskBoard key={projectId} projectId={projectId} /> : <div className="space-y-3 p-6 text-sm">
+        {projectId ? <TaskBoard initialTask={initialTask?.projectId===projectId?initialTask:undefined} key={projectId} projectId={projectId} /> : <div className="space-y-3 p-6 text-sm">
           <p className="text-muted-foreground">Tasks belong to a project. Add a project to start tracking work.</p>
           <Link href="/projects" className="underline underline-offset-4">Open Projects</Link>
         </div>}

@@ -32,7 +32,7 @@ export function sessionTools(live: LiveSession): SessionTool[] {
     ...topChiefTools(live),
     ...notificationTools(ids, live),
     ...memoryTools({ ...ids, origin: live.meta.origin }),
-    ...tasksTools({ ...ids, routine: live.meta.origin?.kind === "routine", projectScope: workspace.visibility === "project" || workspace.slug === "main" }),
+    ...tasksTools({ ...ids, routine: live.meta.origin?.kind === "routine", projectScope: workspace.visibility === "project" || workspace.slug === "main" }, live),
     ...vaultTools({ projectId: project.id, onRead: vaultReadRecorder(live.id) }),
   ] as SessionTool[];
 }

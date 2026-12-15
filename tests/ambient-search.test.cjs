@@ -11,7 +11,7 @@ test("incremental searches share a snapshot, filter independently, and refresh a
   Date.now = () => now;
   t.after(() => { Date.now = clock; });
   const stubs = {
-    listLiveSessions: () => [], handle: (fn) => fn, db: () => null,
+    listEfforts: async () => [], listCaptures: async () => [], listLiveSessions: () => [], handle: (fn) => fn, db: () => null,
     listDocumentsForSessions: async () => [], listTasks: async () => [],
     listProjects: async () => [{ id: "p", name: "Project" }], listAllWorkspaces: async () => [],
     projectNoteDirs: () => ({}), scopeKey: () => "projects/p",

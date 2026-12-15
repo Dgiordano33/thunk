@@ -300,6 +300,8 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     <Hint label="Dismiss" keys="e"><Button data-dismiss size="icon" variant="ghost" tabIndex={active ? 0 : -1} className={cn("text-muted-foreground shrink-0", RING)} aria-label={`Dismiss “${lead}”`} disabled={pending.has(n.id)} onClick={() => void dismiss([n.id], `“${lead}”`)}><XIcon /></Button></Hint>
   );
 
+  const relayLink = (n: Notification, active: boolean) => !readyCapture(n) && n.requestKey?.startsWith("capture:") &&
+    <Link className="text-xs underline" tabIndex={active ? 0 : -1} href={`/inbox/relays/${n.requestKey.slice(8)}`}>Open Relay</Link>;
   const renderCard = (n: Notification, label: string, lead: string, source: string, Icon: LucideIcon, body: React.ReactNode) => {
     const open = openCards.has(n.id);
     return (
@@ -334,6 +336,7 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
           </h3>
           <CollapsibleContent forceMount hidden={!open} className="min-w-0 px-4 pb-4 sm:pr-5 sm:pl-[4.25rem]">
             {body}
+            {relayLink(n, n.id === focusId)}
             <Activity mode={open ? "visible" : "hidden"}>{contextPanel(n, lead)}</Activity>
           </CollapsibleContent>
         </article>
@@ -406,8 +409,8 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
     const active = n.id === focusId;
     const tab = active ? 0 : -1;
     const lead = row.title || row.text;
-    const go = (action: string, text?: string) => { armAdvance(n); void captures.act(row.id, action, text).then(ok => { if (!ok) disarm(n); }); };
-    // A thought a chief handled comes back as that chief talking to you: no Relay vocabulary on the card.
+    const go = (action: string, text?: string) => { armAdvance(n); void captures.act(row.id, action, text, row.updated_at).then(ok => { if (!ok) disarm(n); }); };
+    // A thought a chief handled comes back as that chief talking to you: keep the original request reachable.
     const chief = !row.task_id && Boolean(row.project_id && row.session_id);
     const kind = chief ? "Chief · Answered" : "Result ready";
     const focusReply = (e: React.MouseEvent<HTMLElement>) => e.currentTarget.closest("article")?.querySelector<HTMLInputElement>("[data-redirect]")?.focus();
@@ -422,6 +425,8 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
         <Hint label="Reply" keys="2"><Button data-action="2" tabIndex={tab} variant="outline" className={RING} onClick={focusReply}>Reply</Button></Hint>
         <Hint label="Discard" keys="3"><Button data-action="3" tabIndex={tab} variant={chief ? "ghost" : "outline"} className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("discard")}>Discard</Button></Hint>
         {(!chief || row.next_step) && <Button tabIndex={tab} variant="ghost" className={RING} disabled={captures.pending.has(row.id)} onClick={() => go("close")}>Close conversation</Button>}
+        <Button asChild tabIndex={tab} variant="outline"><Link href={`/inbox/relays/${row.id}`}>Open Relay</Link></Button>
+        {row.effort_id && <Link tabIndex={tab} className="underline text-sm" href={`/inbox/efforts/${row.effort_id}`}>Open Effort</Link>}
         {contextButton(n, active, lead, true)}
         {row.session_id && row.workspace_id && <Button asChild tabIndex={tab} variant="ghost" className={RING}><Link data-open="" href={`/w/${row.workspace_id}/s/${row.session_id}`}>{chief ? "Open the chief" : "Open session"}<ArrowUpRightIcon aria-hidden="true" /></Link></Button>}
       </div>
@@ -447,6 +452,7 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
         <Icon aria-hidden="true" className={cn("size-4 shrink-0", failed && open ? "text-destructive" : open ? "text-[var(--status-attention-ink)]" : "text-muted-foreground")} />
         <div className="min-w-0 flex-1 py-1.5">
           <p className={cn("truncate text-[13px]", !open && "text-muted-foreground")} title={lead}>{kind === "all" && !open ? <span className="text-muted-foreground">{NOTIFICATION_LABELS[n.kind]} · </span> : null}{lead}</p>
+          {relayLink(n, active)}
           {detail && !open && <details className="group/detail">
             <summary className={cn("text-muted-foreground flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs outline-none [&::-webkit-details-marker]:hidden", RING)} tabIndex={active ? 0 : -1}>
               <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0 group-open/detail:rotate-90" /><span className="truncate group-open/detail:hidden">{detail}</span><span className="hidden group-open/detail:inline">Hide details</span>
@@ -506,6 +512,7 @@ export function Inbox({ projects }: { projects: SidebarProject[] }) {
               <div className={cn("min-w-0", compact ? "flex items-baseline gap-3" : "flex-1")}>
                 {!compact && <p className="pixel text-muted-foreground mb-1 text-[11px] tracking-widest uppercase">{selectedProject?.name || "Across your projects"}</p>}
                 <h1 className={cn("pixel leading-tight", compact ? "text-xl" : "text-3xl")}>{compact && selectedProject ? selectedProject.name : "Requests & updates"}</h1>
+                <Link href="/inbox/relays" className="text-xs underline">Relay history</Link>
                 {!compact && <p className="text-muted-foreground mt-2 text-xs leading-relaxed">Pick up where your agents need you.</p>}
                 {compact && <span className="text-muted-foreground flex items-center gap-2 text-xs"><span aria-hidden="true" className={cn("size-1.5 rounded-full", feedError ? "bg-destructive" : waiting ? "bg-[var(--status-attention)]" : "bg-emerald-600 dark:bg-emerald-400")} />{statusText}</span>}
               </div>

@@ -68,7 +68,7 @@ function SentChip({ id, onDone }: { id: string; onDone: () => void }) {
     return () => { unsubscribe(); clearTimeout(cap); clearTimeout(settle); };
   }, [id, onDone]);
   if (!label) return null;
-  return <div role="status" aria-live="polite" className={`fixed top-[calc(4.5rem+env(safe-area-inset-top))] left-1/2 z-40 -translate-x-1/2 rounded-full border bg-background px-3 py-1 text-xs shadow transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}>{label}</div>;
+  return <div role="status" aria-live="polite" className={`fixed top-[calc(4.5rem+env(safe-area-inset-top))] left-1/2 z-40 -translate-x-1/2 rounded-full border bg-background px-3 py-1 text-xs shadow transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}><a href={`/inbox/relays/${id}`}>{label} ↗</a></div>;
 }
 
 export function CaptureBar() {
@@ -88,7 +88,7 @@ export function CaptureBar() {
   const done = useCallback(() => setSent(null), []);
   if (pathname === '/capture') return null;
   return <>
-    <Dialog open={open} onOpenChange={setOpen}><DialogContent><DialogTitle>Relay a thought</DialogTitle><CaptureInput onSent={(row) => { setOpen(false); setSent(row.id); markSeen('relay'); }} /><OnboardingHint name="relay">Type a thought and press Enter. Thunk picks the project and hands it to that project&apos;s chief, which decides what it needs and starts the work. Its answer arrives in your Inbox, where you can reply to it or mark it done. Add <code>#project</code> to choose the project yourself.</OnboardingHint></DialogContent></Dialog>
+    <Dialog open={open} onOpenChange={setOpen}><DialogContent><DialogTitle>Relay a thought</DialogTitle><CaptureInput showEfforts onSent={(row) => { setOpen(false); setSent(row.id); markSeen('relay'); }} /><OnboardingHint name="relay">Type a thought and press Enter. Thunk picks the project and hands it to that project&apos;s chief, which decides what it needs and starts the work. Its answer arrives in your Inbox, where you can reply to it or mark it done. Add <code>#project</code> to choose the project yourself.</OnboardingHint></DialogContent></Dialog>
     {sent && <SentChip key={sent} id={sent} onDone={done} />}
   </>;
 }

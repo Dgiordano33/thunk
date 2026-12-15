@@ -104,3 +104,13 @@ export async function decidePlanRow(planId: string, status: Exclude<PlanStatus, 
   );
   return row ? getDelegationPlan(planId) : null;
 }
+
+/** Note dispatches that didn't already originate from a typed Relay. */
+export async function notePlans(): Promise<StoredPlan[]> {
+  const client = db();
+  if (!client) return [...mem.values()].filter(p => p.noteId && !p.relayId).map(clone);
+  const plans = await client.query<PlanRow>("select * from delegation_plans where note_id is not null and relay_id is null");
+  if (!plans.length) return [];
+  const tasks = await client.query<TaskRow>("select t.* from delegation_plan_tasks t join delegation_plans p on p.id=t.plan_id where p.note_id is not null and p.relay_id is null");
+  return plans.map(p => toPlan(p, tasks.filter(t => t.plan_id === p.id)));
+}

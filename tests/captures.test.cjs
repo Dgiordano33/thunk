@@ -34,7 +34,7 @@ Module._load=function(r,p,m){
  if(r==='@/lib/db/repo/tasks')return {getTask:async(id)=>tasks.get(id)??null,updateTask:async(id,patch)=>{calls.push(['updateTask',id,patch]);}};
  if(r==='@/lib/db/repo/projects')return {getProject:async(id)=>({id})};
  if(r==='@/lib/db/repo/worker-state')return {isQueued:async(id)=>queue.some(q=>q.taskId===id),listQueue:async()=>queue,relayTaskIds:async(id)=>[...new Set(Object.values(relayTasks[id]??{}))],racesForTask:async()=>[]};
- if(r==='@/lib/db/repo/delegation-plans')return {hasPendingPlanForRelay:async(id)=>Object.values(plans).some(p=>p.relayId===id&&p.status==='pending')};
+ if(r==='@/lib/db/repo/delegation-plans')return {notePlans:async()=>[],hasPendingPlanForRelay:async(id)=>Object.values(plans).some(p=>p.relayId===id&&p.status==='pending')};
  if(r==='@/lib/workers/report-up')return {savedReports:async(id)=>reports[id]??[]};
  if(r==='@/lib/workers/service')return workers;
  if(r==='@/lib/projects/archive')return {archiveWorkspace:async(id)=>{calls.push(['archive',id]);}};
@@ -308,4 +308,55 @@ test('dispatch persists the chief destination even when sending fails', async ()
 test('a crash while preparing the chief cannot leave an unattached request queued forever', async () => {
  globalThis.__captures.set('c',row({status:'queued',project_id:'p',updated_at:new Date(0).toISOString()}));
  assert.equal(await service.sweepRelays(),1);assert.match((await get()).error,/before a chief session was attached/);
+});
+
+test('a filed request retains its outputs and a stale approval cannot approve a different step',async()=>{
+ await repo.saveCapture(row({project_id:'p',status:'working',session_id:'s'}),true);
+ await service.reportRelay('p','c','done','Audit finished','Ask sales',[{label:'Audit',href:'/notes'}]);
+ await service.reportRelay('p','c','done','Updated','Publish',[{label:'Latest audit',href:'/notes'}]);
+ await assert.rejects(service.actOnCapture('c','continue',undefined,'stale'),/changed/);
+ await service.actOnCapture('c','close');
+ await service.actOnCapture('c','reopen');
+ const current=await get();
+ assert.equal(current.status,'ready');
+ assert.deepEqual(current.outputs,[{label:'Latest audit',href:'/notes'}]);
+ assert.equal(current.next_step,'Publish');
+ assert.equal(calls.filter(([kind])=>kind==='chief').length,0);
+});
+
+test("a duplicate Effort send starts one request, records tool outputs and preserves its personal checklist",async()=>{
+ const {changeEffort,listEfforts}=require('@/lib/efforts/store');
+ const {outputRecorder}=require('@/lib/capture/outputs');
+ const effort=await changeEffort({action:'create',title:'Sales routing'});
+ await changeEffort({action:'edit',id:effort.id,title:effort.title,revision:0,notes:'Sales review',checklist:[{id:crypto.randomUUID(),text:'Review',done:false}]});
+ const id=crypto.randomUUID();
+ const send=()=>service.createCapture('#project Review',effort.id,true,id);
+ await Promise.all([send(),send()]);
+ await settle();
+ assert.equal(calls.filter(c=>c[0]==='chief').length,1);
+ assert.match(calls.find(c=>c[0]==='chief')[2],/Sales review/);
+ const live={meta:{projectId:'p',origin:{kind:'chief'}},events:[{type:'user_message',seq:1,content:`<relay id="${id}">`}]};
+ const record=outputRecorder(live);
+ live.events.push({type:'user_message',seq:2,content:'Other work'});
+ await record([{label:'Audit',href:'/notes'}]);
+ await service.reportRelay('p',id,'done','Ready');
+ assert.equal((await get(id)).outputs[0].label,'Audit');
+ assert.equal((await listEfforts())[0].checklist[0].done,false);
+});
+
+test('a redirected request restored before its new answer resumes instead of showing the old answer',async()=>{
+ await repo.saveCapture(row({status:'ready',project_id:'p',task_id:'t1',session_id:'s1',workspace_id:'w1',mode:'worktree',summary:'Old answer'}),true);
+ await service.actOnCapture('c','redirect','Do this in #other');await settle();
+ await service.actOnCapture('c','discard');
+ await service.actOnCapture('c','restore');
+ assert.equal((await get()).status,'failed');
+});
+
+test('a request that failed before reaching a session can be retried',async()=>{
+ await repo.saveCapture(row({text:'#project Look into it',status:'failed',error:'Routing failed'}),true);
+ await service.actOnCapture('c','retry');await settle();
+ assert.ok(calls.some(c=>c[0]==='chief'));
+ assert.notEqual((await get()).status,'failed');
+ await repo.saveCapture(row({id:'s',status:'failed',project_id:'p',session_id:'s1'}),true);
+ await assert.rejects(service.actOnCapture('s','retry'),/never started/);
 });

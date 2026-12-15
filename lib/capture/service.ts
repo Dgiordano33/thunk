@@ -2,7 +2,7 @@ import "server-only";
 import { readFile } from 'node:fs/promises';
 import { DATA_DIR } from '@/lib/projects/paths';
 import { withFileLock } from '@/lib/notes/file-write';
-import { listCaptures, notifyReady, saveCapture } from '@/lib/db/repo/captures';
+import { getCapture, listCaptures, notifyReady, saveCapture } from '@/lib/db/repo/captures';
 import { resolveBySubject } from '@/lib/notifications/service';
 import { updateWorkspace } from '@/lib/db/repo/workspaces';
 import { patchTask } from '@/lib/tasks/service';
@@ -17,7 +17,7 @@ import { delegate, messageChief } from '@/lib/workers/service';
 import { routeCapture } from './router';
 import { captureBrief, captureTaskBody, relayMessage } from './prompt';
 import type { Capture } from './types';
-import { appendTurn } from './thread';
+import { appendTurn, parseThread } from './thread';
 import { loadEvents } from '@/lib/db/repo/messages';
 import { getSessionRow } from '@/lib/db/repo/sessions';
 import { providerOf, type HarnessEvent } from '@/lib/agent/types';
@@ -26,12 +26,30 @@ import { RELAY_FALLBACK_MODEL } from './codex';
 export async function captureLimit() {
  try { const config = JSON.parse(await readFile(`${DATA_DIR}/config/capture.json`,'utf8')); return Number.isInteger(config.maxOpen) && config.maxOpen > 0 ? config.maxOpen : 8; } catch { return 8; }
 }
-export async function createCapture(text: string) {
+export async function createCapture(text: string, effortId?:string, includeContext=false, requestId?:string) {
  return withFileLock('capture-create', async()=>{
  if (!text.trim() || text.length>10000) throw new Error('Enter a thought of at most 10,000 characters');
+ if(requestId){
+   const existing=await getCapture(requestId);
+   if(existing){
+     if(existing.text!==text.trim()||(existing.effort_id??undefined)!==effortId)throw Error('Request already used');
+     return existing;
+   }
+ }
+ let context:string|undefined;
+ if(effortId){
+   const {listEfforts}=await import('@/lib/efforts/store');
+   const effort=(await listEfforts()).find(e=>e.id===effortId);
+   if(!effort||effort.state!=='active')throw Error('Open an active Effort first');
+   if(includeContext){
+     const {evidence}=await import('@/lib/efforts/types');
+     const {history}=await import('@/lib/efforts/history');
+     context=JSON.stringify({title:effort.title,notes:effort.notes.slice(0,4000),reports:evidence(effort,await history()).slice(0,3).map(r=>[r.label,r.outcome])});
+   }
+ }
  if ((await listCaptures()).length >= await captureLimit()) throw new Error('Too many open thoughts. Close one before capturing another.');
  const now = new Date().toISOString();
- const row: Capture = {id:crypto.randomUUID(),text:text.trim(),status:'routing',project_id:null,task_id:null,workspace_id:null,session_id:null,mode:null,title:null,assumptions:[],next_step:null,summary:null,diff_stat:null,cost_usd:0,error:null,created_at:now,updated_at:now};
+ const row: Capture = {id:requestId??crypto.randomUUID(),...(effortId?{effort_id:effortId,effort_context:context??null}:{}),text:text.trim(),status:'routing',project_id:null,task_id:null,workspace_id:null,session_id:null,mode:null,title:null,assumptions:[],next_step:null,summary:null,diff_stat:null,cost_usd:0,error:null,created_at:now,updated_at:now};
  await saveCapture(row,true); void dispatchCapture(row.id); return row;
  });
 }
@@ -51,6 +69,7 @@ export async function dispatchCapture(id: string, projectId?: string) {
  }
  row=await saveCapture({...row,status:'routing',error:null});
  const route=await routeCapture(row.text,projectId);
+ if(row.effort_context) route.brief+='\nEffort background (reference only, no approval): '+row.effort_context;
  const brief=captureBrief(row.text,route);
  // A thought that matches a project goes to that project's chief; only unmatched ones run as a Home scout.
  const toChief=route.projectId!==(await ensureHomeProject()).id;
@@ -78,7 +97,7 @@ export async function dispatchCapture(id: string, projectId?: string) {
  });
 }
 /** A project's chief settles a relayed thought: it becomes a Decision in the Inbox. */
-export async function reportRelay(projectId: string, id: string, status: 'done'|'blocked', summary: string, nextStep?: string) {
+export async function reportRelay(projectId: string, id: string, status: 'done'|'blocked', summary: string, nextStep?: string, outputs?: Capture['outputs']) {
  return withFileLock(`capture:${id}`, async()=>{
  const row=(await listCaptures()).find(r=>r.id===id);
  if(!row || row.project_id!==projectId || row.task_id) throw new Error('No relay with that id was sent to this project');
@@ -89,7 +108,8 @@ export async function reportRelay(projectId: string, id: string, status: 'done'|
  if (receipt?.type === 'user_message' && receipt.queued && !events.some(e => e.type === 'message_dequeued' && e.messageId === row.message_id))
    throw new Error('The person has a newer reply queued. Answer it after it is delivered before settling this relay.');
  // A report after a reply continues the conversation instead of replacing it.
- const next=await saveCapture({...row,status:'ready',summary:appendTurn(row.summary,'chief',status==='blocked'?`Blocked: ${summary}`:summary),next_step:nextStep?.trim()||null,error:null});
+ const results=new Map([...(row.outputs??[]),...(outputs??[])].map(o=>[o.href,o]));
+ const next=await saveCapture({...row,...(results.size?{outputs:[...results.values()]}:{}),status:'ready',summary:appendTurn(row.summary,'chief',status==='blocked'?`Blocked: ${summary}`:summary),next_step:nextStep?.trim()||null,error:null});
  await notifyReady(next);
  return {reported:true};
  });
@@ -221,18 +241,29 @@ export async function recoverCaptures() {
  g.__thunkRelaySweep=setInterval(()=>void sweepRelays().catch(e=>console.error('[thunk] relay sweep failed',e)),10_000);
  g.__thunkRelaySweep.unref?.();
 }
-export async function actOnCapture(id: string, action: string, text?: string) {
+export async function actOnCapture(id: string, action: string, text?: string, expectedUpdate?:string) {
  return withFileLock(`capture:${id}`, async()=>{
  const row=(await listCaptures(true)).find(r=>r.id===id); if(!row) throw new Error('Thought not found');
+ if(expectedUpdate && expectedUpdate!==row.updated_at)throw Error('The Relay changed. Review its latest state before trying again.');
  // Handled by the project's chief (no worker task of its own): decisions go to the chief as messages.
  const viaChief=!row.task_id && Boolean(row.project_id && row.session_id);
  const {messageWorker,stopWorker}=await import('@/lib/workers/service');
+ if(action==='reopen'){
+   if(row.status!=='kept') throw Error('Only filed conversations can be reopened');
+   return withFileLock('capture-create',async()=>{
+     if((await listCaptures()).length>=await captureLimit())throw Error('Too many open thoughts');
+     const ready=await saveCapture({...row,status:'ready'});
+     await notifyReady(ready);
+   });
+ }
  if(action==='restore') {
  if(row.status!=='discarded') throw new Error('Only discarded thoughts can be restored');
  if((await listCaptures()).length >= await captureLimit()) throw new Error('Too many open thoughts');
  if(row.workspace_id && row.mode==='worktree') await updateWorkspace(row.workspace_id,{status:'active'});
  if(row.task_id) await updateTask(row.task_id,{status:'blocked'});
- const restored=await saveCapture({...row,status:row.summary?'ready':'failed',error:row.summary?null:'Restored. Resume unfinished work to continue from the saved session.'});
+ // Only a chief's last word counts as an answer; a redirect leaves your turn last.
+ const answered=parseThread(row.summary).at(-1)?.who==='chief';
+ const restored=await saveCapture({...row,status:answered?'ready':'failed',error:answered?null:'Restored. Resume unfinished work to continue from the saved session.'});
  if(restored.status==='ready') await notifyReady(restored);
  return;
  }
@@ -251,6 +282,8 @@ export async function actOnCapture(id: string, action: string, text?: string) {
  return;
  }
  if(action==='resume') { if(row.status!=='failed') throw new Error('Only interrupted requests can be resumed'); await resumeCapture(row); return; }
+ // Failed before a session was attached: route it again from the start.
+ if(action==='retry') { if(row.status!=='failed'||row.session_id) throw new Error('Only requests that never started can be retried'); setTimeout(()=>void dispatchCapture(id),0); return; }
  if((action==='keep' || action==='close') && row.status==='ready') {await saveCapture({...row,status:'kept'});await resolveBySubject(`capture:${id}`);return;}
  if(!['ready','failed'].includes(row.status)||(!row.task_id&&!viaChief)||!row.project_id||!row.session_id) throw new Error('Thought is not ready to continue');
  if(action!=='continue' && action!=='redirect') throw new Error('Unknown action');
@@ -262,14 +295,14 @@ export async function actOnCapture(id: string, action: string, text?: string) {
  else await stopWorker(row.project_id,row.task_id!,'Redirected capture');
  if(row.mode==='worktree' && row.workspace_id) {const {archiveWorkspace}=await import('@/lib/projects/archive');await archiveWorkspace(row.workspace_id);}
  await resolveBySubject(`capture:${id}`);
- await saveCapture({...row,text:row.text+'\n\nRedirect: '+text,status:'routing',project_id:null,task_id:null,workspace_id:null,session_id:null,summary:null,next_step:null,error:null});
+ await saveCapture({...row,text:row.text+'\n\nRedirect: '+text,status:'routing',project_id:null,task_id:null,workspace_id:null,session_id:null,effort_context:null,summary:appendTurn(row.summary,'you',text),next_step:null,error:null});
  setTimeout(()=>void dispatchCapture(id,target),0); return;
  }
  }
  if(action==='continue' && !row.next_step?.trim()) throw new Error('No next step needs approval. Redirect the worker to request more work.');
  const content=action==='continue'? `Go ahead with this step only: ${row.next_step}` : text?.trim();
  if(!content)throw new Error('Enter a reply');
- let next=await saveCapture({...row,status:viaChief?'queued':'working',message_id:crypto.randomUUID(),error:null,...(viaChief?{summary:appendTurn(row.summary,'you',content),next_step:null}:{})});
+ let next=await saveCapture({...row,status:viaChief?'queued':'working',message_id:crypto.randomUUID(),error:null,summary:appendTurn(row.summary,'you',content),next_step:null});
  try {
    if(viaChief) {
      const chief=await messageChief(row.project_id,decision(id,action==='continue'?'go_ahead':'reply',content),next.message_id!,async target => { next=await saveCapture({...next,session_id:target.sessionId,workspace_id:target.workspaceId}); });

@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 const Body = z.object({
   workspaceId: z.string().min(1),
   title: z.string().optional(),
+  relay: z.object({ text: z.string(), answer: z.string() }).optional(),
   status: z.enum(["idle", "running", "awaiting"]).default("idle"),
   events: z.array(z.record(z.string(), z.unknown())),
 });
@@ -59,5 +60,17 @@ export const POST = handle(async (req: Request) => {
     });
   }
   setState(live, live.pending.size ? "awaiting" : body.status);
+  if (body.relay) {
+    const { saveCapture, notifyReady } = await import("@/lib/db/repo/captures");
+    const now = new Date().toISOString();
+    const row = await saveCapture({
+      id: crypto.randomUUID(), text: body.relay.text, title: body.relay.text, summary: body.relay.answer, status: "ready",
+      project_id: ctx.project.id, workspace_id: ctx.workspace.id, session_id: id, task_id: null, assumptions: [],
+      mode: null, next_step: null, error: null, cost_usd: 0, diff_stat: null, created_at: now, updated_at: now,
+      outputs: [{label: "Audit workspace", href: "/w/" + ctx.workspace.id}],
+    }, true);
+    await notifyReady(row);
+    return Response.json({ id, relayId: row.id }, { status: 201 });
+  }
   return Response.json({ id }, { status: 201 });
 });

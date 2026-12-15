@@ -3,13 +3,19 @@ import { db } from '../server';
 import { insertSql, updateSql, run } from '../sql';
 import { emitCapture } from '@/lib/capture/events';
 import type { Capture } from '@/lib/capture/types';
-import { lastReport } from '@/lib/capture/thread';
+import { appendTurn, lastReport } from '@/lib/capture/thread';
 const g = globalThis as typeof globalThis & { __captures?: Map<string, Capture> };
 const mem = g.__captures ??= new Map<string, Capture>();
 export async function listCaptures(all = false): Promise<Capture[]> {
  const client = db();
- const rows = client ? await client.query<Capture>('select * from captures order by created_at desc') : [...mem.values()].reverse();
+ const rows = client ? await client.query<Capture>(all ? 'select * from captures order by created_at desc' : "select * from captures where status not in ('kept','discarded') order by created_at desc") : [...mem.values()].reverse();
  return rows.filter(r => all || !['kept','discarded'].includes(r.status));
+}
+export async function getCapture(id:string):Promise<Capture|null>{
+ const client=db();
+ if(!client)return mem.get(id)??null;
+ const [row]=await client.query<Capture>("select * from captures where id=$1",[id]);
+ return row??null;
 }
 export async function saveCapture(row: Capture, insert = false) {
  const client = db(); row = { ...row, updated_at: new Date().toISOString() };
@@ -19,7 +25,9 @@ export async function saveCapture(row: Capture, insert = false) {
 }
 export async function captureTask(taskId: string, patch: Partial<Capture>) {
  const row = (await listCaptures()).find(r => r.task_id === taskId);
- if (row) { const next = await saveCapture({...row, ...patch});
+ if (row) {
+ if(patch.summary && row.summary) patch={...patch,summary:appendTurn(row.summary,'chief',patch.summary)};
+ const next = await saveCapture({...row, ...patch});
  if(next.status==='ready' && row.status!=='ready') await notifyReady(next);
  return next;
  }

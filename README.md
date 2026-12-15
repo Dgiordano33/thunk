@@ -4,6 +4,8 @@ A personal Claude Code harness where assistant responses aren't chat bubbles: ea
 
 Projects, workspaces (git worktrees), sessions, notes, tasks, routines, a vault and canvases hang off that. For how the pieces fit together, with diagrams, start with [How Thunk works](docs/how-thunk-works.md). Implemented features are documented in [docs/](docs/); unfinished proposals live in [plans/](plans/).
 
+**[Efforts and Relay history](docs/efforts.md)** keep a personal list across projects. An Effort holds your notes, checklist, pinned material, chief conversation and several independent Relays. Open Relay history to find results, workspaces and filed conversations after clearing Inbox.
+
 ## Install
 
 There are two ways to run Thunk. Both keep your data in `~/.thunk` and need no database or account setup.

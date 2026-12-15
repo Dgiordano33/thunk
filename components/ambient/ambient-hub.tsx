@@ -5,6 +5,7 @@ import { projectSectionPath } from "@/lib/routes";
 import { SearchIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { AddToEffort } from "@/components/efforts/add";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -42,6 +43,9 @@ export function AmbientHub({ projects, variant = "sidebar" }: { projects: Sideba
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [target,setTarget]=useState<SearchResult|null>(null);
+  const [adding,setAdding]=useState(false);
+  const choose=(item:SearchResult)=>adding?setTarget(item):navigate(item.href);
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
@@ -111,23 +115,26 @@ export function AmbientHub({ projects, variant = "sidebar" }: { projects: Sideba
   ]).concat(SETTINGS_SECTIONS.map((s) => ({ id: `settings:${s.id}`, label: s.label, detail: s.blurb, href: settingsPath(s.id), kind: "Settings" }))).filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(query.toLowerCase()));
 
   const searchDialog = (
-    <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+    <Dialog open={searchOpen} onOpenChange={open=>{setSearchOpen(open);setTarget(null);setAdding(false)}}>
       <DialogContent className="gap-2 sm:max-w-xl" showCloseButton={false}>
         <DialogTitle className="sr-only">Search Thunk</DialogTitle>
         <DialogDescription className="sr-only">Find projects, workspaces, session titles, prompts, and document content.</DialogDescription>
+        {target?<AddToEffort item={target} close={()=>{setTarget(null);setAdding(false);setSearchOpen(false)}}/>:<>
         <Command shouldFilter={false}>
           <CommandInput placeholder="Search sessions, documents, projects…" value={query} maxLength={200} onValueChange={(value) => { setQuery(value); setResults([]); setSearchError(null); setSearching(Boolean(value.trim())); }} />
           <CommandList>
             <CommandEmpty>{searchError || (searching ? "Searching…" : "No results found.")}</CommandEmpty>
             <CommandGroup heading="Navigate">
-              {navigation.map((item) => <CommandItem key={item.id} value={item.id} onSelect={() => navigate(item.href)}><span className="truncate">{item.label}</span><span className="text-muted-foreground ml-auto truncate text-xs">{item.kind} · {item.detail}</span></CommandItem>)}
+              {navigation.map((item) => <CommandItem key={item.id} value={item.id} onSelect={() => choose(item)}><span className="truncate">{item.label}</span><span className="text-muted-foreground ml-auto truncate text-xs">{item.kind} · {item.detail}</span></CommandItem>)}
             </CommandGroup>
-            {query.trim() && <CommandGroup heading="Sessions & documents">
-              {results.map((item) => <CommandItem key={item.id} value={item.id} onSelect={() => navigate(item.href)}><div className="min-w-0"><div className="truncate">{item.label}</div><p className="text-muted-foreground truncate text-xs">{item.detail}</p></div></CommandItem>)}
+            {query.trim() && <CommandGroup heading="Results">
+              {results.map((item) => <CommandItem key={item.id} value={item.id} onSelect={() => choose(item)}><div className="min-w-0"><div className="truncate">{item.label}</div><p className="text-muted-foreground truncate text-xs">{item.detail}</p></div></CommandItem>)}
             </CommandGroup>}
           </CommandList>
         </Command>
         {query.trim() && <p role="status" className="text-muted-foreground px-2 text-xs">{searchError || (searching ? "Searching…" : `${results.length} content matches · showing up to 60`)}</p>}
+        <button type="button" className="text-xs text-left px-2 py-1 hover:underline" aria-pressed={adding} onClick={()=>setAdding(!adding)}>{adding?"Choose a result to add · Cancel":"Add a search result to an Effort…"}</button>
+        </>}
       </DialogContent>
     </Dialog>
   );

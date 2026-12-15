@@ -12,13 +12,13 @@ import { TaskSheet, type TaskDraft, type TaskWorkspace } from "./task-sheet";
 import { refreshTasks, useScopeTasks } from "./use-tasks";
 import { confirm } from "@/components/confirm";
 
-export function TaskBoard({ projectId, workspaceId, workspaces: initialWorkspaces = [] }: { projectId: string; workspaceId?: string; workspaces?: TaskWorkspace[] }) {
+export function TaskBoard({ projectId, workspaceId, workspaces: initialWorkspaces = [], initialTask }: { initialTask?:Task; projectId: string; workspaceId?: string; workspaces?: TaskWorkspace[] }) {
   const router = useRouter();
   const { tree, tasks, projectTasks, error: loadError } = useScopeTasks({ projectId, workspaceId });
   const [scope, setScope] = useState("project");
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
   const [inputVersion, setInputVersion] = useState(0);
-  const [editor, setEditor] = useState<{ task?: Task; title?: string } | null>(null);
+  const [editor, setEditor] = useState<{ task?: Task; title?: string } | null>(initialTask?{task:initialTask}:null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const workspaces = tree?.workspaces.map((w) => w.workspace) ?? initialWorkspaces;

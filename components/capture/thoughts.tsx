@@ -21,7 +21,7 @@ export function Thoughts({ projects, captures, inFeed }: { projects: { id: strin
     {rule && <p role="status" className="text-xs">Save this redirect as a Home routing rule? <button className="underline" onClick={() => { void act(rule.id, 'rule', rule.text); setRule(null); }}>Save rule</button> <button className="ml-2 underline" onClick={() => setRule(null)}>Not now</button></p>}
     {quiet.length > 0 && <ul aria-label="Thoughts in progress" className="max-h-48 space-y-1 overflow-y-auto">
       {quiet.map((row) => <li key={row.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-        <span className="min-w-0 flex-1 truncate" title={row.text}>{row.text}</span>
+        <a href={`/inbox/relays/${row.id}`} className="min-w-0 flex-1 truncate hover:underline" title={row.text}>{row.text}</a>
         <span role="status" className="text-muted-foreground shrink-0 text-xs">{row.status === 'routing' ? STATE.routing : `${STATE[row.status]} · ${name(row)}`}</span>
         {row.session_id && row.workspace_id && <a className="shrink-0 text-xs underline" href={`/w/${row.workspace_id}/s/${row.session_id}`}>Open session</a>}
         {row.status === 'ready' && <button className="shrink-0 text-xs underline" disabled={pending.has(row.id)} onClick={() => void act(row.id, 'close')}>Close conversation</button>}
@@ -53,7 +53,7 @@ const viaChief = (row: Capture) => !row.task_id && Boolean(row.project_id && row
  */
 export function ThoughtReview({ row, tab, onRedirect, pending = false }: { row: Capture; tab: number; pending?: boolean; onRedirect: (text: string) => void }) {
   const chief = viaChief(row);
-  const turns = chief ? parseThread(row.summary) : [];
+  const turns = parseThread(row.summary);
   return <div className="mt-2 space-y-2 text-sm">
     {chief ? <ol aria-label="Conversation with the chief" className="space-y-2">
       <li><span className="text-muted-foreground block text-xs">You</span><span className="whitespace-pre-wrap">{row.text}</span></li>
@@ -61,7 +61,7 @@ export function ThoughtReview({ row, tab, onRedirect, pending = false }: { row: 
     </ol> : <>
       <p><span className="text-muted-foreground text-xs">You said </span>{row.text}</p>
       {row.assumptions.length > 0 && <p><span className="text-muted-foreground text-xs">Assumed </span>{row.assumptions.join(' · ')}</p>}
-      {row.summary && <div><span className="text-muted-foreground text-xs">Did </span><span className="whitespace-pre-wrap">{row.summary}</span></div>}
+      {turns.map((turn,i)=><div key={i}><span className="text-muted-foreground text-xs">{turn.who==="you"?"You":"Did"} </span><span className="whitespace-pre-wrap">{turn.text}</span></div>)}
     </>}
     {!chief && row.mode === 'worktree' && row.status === 'ready' && row.session_id && row.workspace_id && <ReviewParts sessionId={row.session_id} workspaceId={row.workspace_id} tab={tab} />}
     {row.next_step && <p><span className="text-muted-foreground text-xs">{chief ? 'Waiting on your go-ahead ' : 'Next '}</span>{row.next_step}</p>}
