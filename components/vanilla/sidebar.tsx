@@ -1,9 +1,10 @@
 "use client";
 
-import { ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, FolderGitIcon, FolderIcon, GitBranchIcon, HouseIcon, InboxIcon, LayoutGridIcon, ListChecksIcon, NotebookTextIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, RepeatIcon, SettingsIcon, SlidersHorizontalIcon, type LucideIcon } from "lucide-react";
+import { LayersIcon, HistoryIcon, ArchiveIcon, ChevronLeftIcon, ChevronRightIcon, FolderGitIcon, FolderIcon, GitBranchIcon, HouseIcon, InboxIcon, LayoutGridIcon, ListChecksIcon, NotebookTextIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, RepeatIcon, SettingsIcon, SlidersHorizontalIcon, type LucideIcon } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AmbientHub, SidebarActivity } from "@/components/ambient/ambient-hub";
+import { EffortLinks } from "@/components/efforts/sidebar";
 import { CaptureTrigger } from "@/components/capture/capture-bar";
 import { Hint } from "@/components/hint";
 import type { SidebarProject } from "@/components/layout/app-sidebar";
@@ -114,8 +115,10 @@ export function VanillaSidebar({ projects, canvases = {} }: { projects: SidebarP
     { href: projectSectionPath(base, "workshop"), label: "Routines", Icon: RepeatIcon, active: pathname === projectSectionPath(base, "workshop") },
     { href: projectSectionPath(base, "center"), label: "Settings", Icon: SlidersHorizontalIcon, active: pathname === projectSectionPath(base, "center") },
   ] : [
+    { href: "/inbox/efforts", label: "Efforts", Icon: LayersIcon, active: pathname.startsWith("/inbox/efforts") },
+    { href: "/inbox/relays", label: "Relay history", Icon: HistoryIcon, active: pathname.startsWith("/inbox/relays") },
     { href: PROJECTS_PATH, label: "Projects", Icon: LayoutGridIcon, active: pathname === PROJECTS_PATH },
-    { href: "/inbox", label: "Inbox", Icon: InboxIcon, active: section === "inbox", attention: attentionTotal },
+    { href: "/inbox", label: "Inbox", Icon: InboxIcon, active: pathname === "/inbox", attention: attentionTotal },
     { href: "/tasks", label: "Tasks", Icon: ListChecksIcon, active: section === "tasks", count: Object.values(taskCounts).reduce((total, tasks) => total + tasks.project + Object.values(tasks.byWorkspace).reduce((sum, n) => sum + n, 0), 0) || undefined },
     { href: "/notes", label: "Notes", Icon: NotebookTextIcon, active: section === "notes", count: noteCounts ? Object.values(noteCounts).reduce((a, b) => a + b, 0) : undefined },
     { href: "/vault", label: "Vault", Icon: ArchiveIcon, active: section === "vault" },
@@ -153,6 +156,7 @@ export function VanillaSidebar({ projects, canvases = {} }: { projects: SidebarP
 
       {!project && <>
         <NavList items={items} label="General" />
+        <EffortLinks />
         <SidebarActivity projects={projects} />
         <div className="flex-1" />
       </>}

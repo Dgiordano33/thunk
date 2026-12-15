@@ -1,3 +1,4 @@
+import { outputRecorder } from '@/lib/capture/outputs';
 import 'server-only';
 import { z } from 'zod';
 import path from 'node:path';
@@ -97,7 +98,9 @@ function objectTools(live: CanvasLive, resolve: (canvasId?: string) => Promise<{
     };
     const write = <S extends z.ZodRawShape>(name: string, description: string, schema: S, doing: string, work: (out: AgentOutput, args: Args<S>, dir: string) => Card | Edge | void | Promise<Card | Edge | void>) =>
         object(name, description, schema, async (dir, boardId, args) => {
+            const record = outputRecorder(live);
             const { value, cards, edges } = await agentWork(dir, address(boardId), live).write(doing, out => work(out, args, dir));
+            await record(cards.map(card => ({ label: card.title || "Canvas item", href: canvasPath(project, boardId, card.id) })));
             for (const card of cards) {
                 try { emit?.(live as LiveSession, { type: 'board_op', boardId, op: { card } }); }
                 catch (error) { console.error('board_op broadcast failed', error); }
@@ -287,7 +290,9 @@ export function canvasTools(live: CanvasLive) {
         tool('canvas_list', 'List the project’s canvases, ids and paths.', {}, async () =>
             JSON.stringify((await listCanvases(project.dataKey)).map(c => ({ id: c.id, name: c.name, path: canvasPath(project, c.id) })))),
         tool('canvas_create', 'Create a new canvas and return its id and path.', { name: title }, async ({ name }) => {
+            const record = outputRecorder(live);
             const created = await createCanvas(project.dataKey, name);
+            await record([{ label: created.name, href: canvasPath(project, created.id) }]);
             targetBoard({ projectId: project.id, boardId: created.id }, live, 'Created canvas');
             return JSON.stringify({ id: created.id, name: created.name, path: canvasPath(project, created.id) });
         }),

@@ -1,3 +1,6 @@
+import { listEfforts } from "@/lib/efforts/store";
+import { listCaptures } from "@/lib/db/repo/captures";
+import { effortPath,relayPath } from "@/lib/efforts/types";
 import { listLiveSessions } from "@/lib/agent";
 import type { SearchResult } from "@/lib/ambient/types";
 import { handle, HttpError } from "@/lib/api/http";
@@ -18,6 +21,12 @@ export const GET = handle(async (req: Request) => {
   const results = new Map<string, SearchResult>();
   const term = query.toLowerCase();
   const client = db();
+  for (const e of await listEfforts()) {
+    if (e.title.toLowerCase().includes(term)) results.set(e.id,{id:e.id,label:e.title,detail:e.state,href:effortPath+"/"+e.id,kind:"Effort"});
+  }
+  for (const r of (await listCaptures(true)).filter(r=>[r.title,r.text,r.summary,...(r.outputs??[]).map(o=>o.label)].join(" ").toLowerCase().includes(term)).slice(0,10)) {
+    results.set(r.id,{id:r.id,label:r.title||r.text.slice(0,100),detail:r.status,href:relayPath+"/"+r.id,kind:"Relay"});
+  }
   const live = listLiveSessions().filter(s => s.meta.origin?.kind !== "board");
   if (client) {
     const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
@@ -64,7 +73,7 @@ export const GET = handle(async (req: Request) => {
       id,
       label: task.title,
       detail: task.status.replaceAll("_", " "),
-      href: task.workspaceId ? `/w/${task.workspaceId}?tab=tasks` : `/p/${task.projectId}?building=tasks`,
+      href: `/tasks?taskId=${task.id}`,
       kind: "Task",
     });
   }

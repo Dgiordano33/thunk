@@ -1,5 +1,6 @@
 import { relayIdFor } from "@/lib/capture/request";
 import "server-only";
+import { outputSchema } from "@/lib/efforts/store";
 import { z } from "zod";
 import type { LiveSession } from "@/lib/agent";
 import { DelegateObject, DelegationPlanObject } from "./schema";
@@ -46,9 +47,9 @@ export function chiefTools(live: LiveSession) {
         criteria: CriteriaSchema.optional().describe("The new acceptance criteria; omit to keep the current ones."),
       }).strict()).min(1).max(50) },
       async (input) => (await import("@/lib/sources/service")).proposeTaskChanges(projectId, live.id, input)),
-    define("relay_report", "Settle a <relay>, once per pass, when its first pass is ready or blocked. The summary is what the person reads in their Inbox; nextStep names one specific step held back for their approval, and is omitted otherwise.",
-      { relayId: z.uuid(), status: z.enum(["done", "blocked"]), summary: z.string().trim().min(1).max(8000), nextStep: z.string().trim().max(500).optional() },
-      async ({ relayId, status, summary, nextStep }) => (await import("@/lib/capture/service")).reportRelay(projectId, relayId, status, summary, nextStep)),
+    define("relay_report", "Include outputs with exact Thunk paths or https URLs for all produced artifacts when known. Settle a <relay>, once per pass, when its first pass is ready or blocked. The summary is what the person reads in their Inbox; nextStep names one specific step held back for their approval, and is omitted otherwise.",
+      { outputs: z.array(outputSchema).max(50).optional(), relayId: z.uuid(), status: z.enum(["done", "blocked"]), summary: z.string().trim().min(1).max(8000), nextStep: z.string().trim().max(500).optional() },
+      async ({ relayId, status, summary, nextStep, outputs }) => (await import("@/lib/capture/service")).reportRelay(projectId, relayId, status, summary, nextStep, outputs)),
     define("chief_log", "Append outcomes or decisions to today's work log. Optionally replace workspace memory with the current plan.", { entry: z.string().trim().min(1).max(20_000), plan: z.string().max(24_000).optional() }, async ({ entry, plan }) => {
       const { appendWorkLog, saveChiefPlan } = await import("./log");
       if (plan !== undefined) await saveChiefPlan(live.ctx.project, live.ctx.workspace.slug, plan);

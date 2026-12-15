@@ -1,3 +1,4 @@
+import { outputRecorder } from "@/lib/capture/outputs";
 import "server-only";
 import { z } from "zod";
 import { listTasks } from "@/lib/db/repo/tasks";
@@ -37,7 +38,7 @@ function defineTool<S extends z.ZodRawShape>(name: typeof TASK_TOOL_NAMES[number
   } };
 }
 
-export function tasksTools(ctx: TaskToolContext) {
+export function tasksTools(ctx: TaskToolContext, live?: Parameters<typeof outputRecorder>[0]) {
   async function projectTasks() {
     const workspace = await getWorkspace(ctx.workspaceId);
     if (!workspace || workspace.projectId !== ctx.projectId) throw new Error("Workspace does not belong to this project.");
@@ -63,9 +64,11 @@ export function tasksTools(ctx: TaskToolContext) {
       scope: z.enum(["workspace", "project"]).optional(), priority: TaskInputSchema.shape.priority.optional(),
     }, async ({ scope = defaultScope, ...args }) => {
       await projectTasks();
+      const record = live && outputRecorder(live);
       const task = await createTask(TaskInputSchema.parse({ ...args, projectId: ctx.projectId,
         workspaceId: scope === "workspace" ? ctx.workspaceId : null, sessionId: ctx.sessionId }),
       { createdBy: ctx.routine ? "routine" : "agent", createdInSessionId: ctx.sessionId });
+      await record?.([{ label: task.title, href: `/tasks?taskId=${task.id}` }]);
       return compact([task]);
     }),
     defineTool("tasks_update", "Update a task by UUID or unique prefix. Claim only project-level tasks or tasks in this workspace.", {

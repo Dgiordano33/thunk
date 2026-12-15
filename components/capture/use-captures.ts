@@ -25,11 +25,11 @@ export function useCaptures() {
     const unsubscribe = subscribeAppEvents("captures", { onOpen: () => void refresh(), onEvent: () => void refresh() });
     return () => unsubscribe();
   }, [refresh]);
-  const act = useCallback(async function act(id: string, action: string, text?: string): Promise<boolean> {
+  const act = useCallback(async function act(id: string, action: string, text?: string, expectedUpdate?: string): Promise<boolean> {
     if (inflight.current.has(id)) return false;
     inflight.current.add(id); setPending(new Set(inflight.current));
     try {
-      const r = await fetch(`/api/captures/${id}/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      const r = await fetch(`/api/captures/${id}/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, expectedUpdate }) });
       if (!r.ok) throw new Error((await r.json()).error);
       await refresh();
       if (action === 'redirect' && text?.includes('#')) setRule({ id, text });

@@ -16,6 +16,8 @@ const sectionLabels: Record<string, string> = {
 export function worldBreadcrumbs(pathname: string, projects: { slug: string; name: string }[], world = false): WorldCrumb[] {
   const crumbs: WorldCrumb[] = [{ label: world ? "World" : "Projects", href: PROJECTS_PATH }];
   const [, first, , section] = pathname.split("/");
+  if (pathname.startsWith("/inbox/efforts")) return [...crumbs, { label: "Efforts", href: "/inbox/efforts" }];
+  if (pathname.startsWith("/inbox/relays")) return [...crumbs, { label: "Relay history", href: "/inbox/relays" }];
   const slug = projectSlugFromPath(pathname);
   if (slug) {
     const project = projects.find((p) => p.slug === slug);

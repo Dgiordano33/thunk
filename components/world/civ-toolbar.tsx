@@ -7,7 +7,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { IntentLink as Link } from "@/components/navigation/intent-link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { ArchiveIcon, InboxIcon, NotebookTextIcon, OrbitIcon, RepeatIcon, SettingsIcon, type LucideIcon } from "lucide-react";
+import { LayersIcon, HistoryIcon, ArchiveIcon, InboxIcon, NotebookTextIcon, OrbitIcon, RepeatIcon, SettingsIcon, type LucideIcon } from "lucide-react";
 import { SETTINGS_PATH, settingsPath } from "@/components/settings/sections";
 import { useAgentStatus } from "@/components/onboarding/agent-status";
 import type { SidebarProject } from "@/components/layout/app-sidebar";
@@ -53,7 +53,7 @@ export function CivToolbar({ projects, cityCount, noteCount, routineCount, vault
   }, []);
 
   useEffect(() => {
-    if (pathname === "/notes" || pathname === "/vault" || pathname === "/inbox" || pathname.startsWith(SETTINGS_PATH)) setExpanded(false);
+    if (pathname === "/notes" || pathname === "/vault" || pathname.startsWith("/inbox") || pathname.startsWith(SETTINGS_PATH)) setExpanded(false);
   }, [pathname, setExpanded]);
 
   useEffect(() => {
@@ -68,6 +68,8 @@ export function CivToolbar({ projects, cityCount, noteCount, routineCount, vault
   type Slot = { href: string; label: string; icon: PixelIconName; lucide: LucideIcon; detail: string };
   const slots: Slot[] = [
     { href: PROJECTS_PATH, label: "Projects", icon: "castle", lucide: OrbitIcon, detail: `${cityCount} ${cityCount === 1 ? "project" : "projects"}` },
+    { href: "/inbox/efforts", label: "Efforts", icon: "scroll", lucide: LayersIcon, detail: "Your work" },
+    { href: "/inbox/relays", label: "Relay history", icon: "hourglass", lucide: HistoryIcon, detail: "All requests" },
     { href: "/inbox", label: "Inbox", icon: "bell", lucide: InboxIcon, detail: `${count} waiting` },
     { href: "/notes", label: "Notes", icon: "scroll", lucide: NotebookTextIcon, detail: `${noteCount} ${noteCount === 1 ? "note" : "notes"}` },
     { href: "/routines", label: "Routines", icon: "hourglass", lucide: RepeatIcon, detail: `${routineCount} active` },
@@ -75,7 +77,7 @@ export function CivToolbar({ projects, cityCount, noteCount, routineCount, vault
   ];
 
   const renderSlot = (slot: Slot) => {
-                const active = slot.href === PROJECTS_PATH ? pathname === PROJECTS_PATH || isProjectPath(pathname) : pathname.startsWith(slot.href.split("/").slice(0, 2).join("/"));
+                const active = slot.href === PROJECTS_PATH ? pathname === PROJECTS_PATH || isProjectPath(pathname) : slot.href === "/inbox" ? pathname === slot.href : slot.href.startsWith("/inbox/") ? pathname.startsWith(slot.href) : pathname.startsWith(slot.href.split("/").slice(0, 2).join("/"));
                 return (
                   <Link
                     key={slot.href}
@@ -111,7 +113,7 @@ export function CivToolbar({ projects, cityCount, noteCount, routineCount, vault
             transition={{ duration: 0.1, ease: "easeOut" }}
             style={{ transformOrigin: "bottom left" }}
           >
-            <CivPanel bodyClassName="flex flex-col gap-1 p-1.5">
+            <CivPanel bodyClassName="flex max-h-[70dvh] overflow-auto flex-col gap-1 p-1.5">
               {slots.map(renderSlot)}
               <Checklist projects={projects} />
               <SettingsSlot render={renderSlot} />
